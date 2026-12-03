@@ -1,6 +1,8 @@
 node_modules/
 .wrangler/
 dist/
+# npm run build:assets が作る CSS・JS
+public/assets/
 coverage/
 
 # シークレット・ローカル専用の値

@@ -22,7 +22,8 @@
 | テストだけ | `npm test` |
 | ローカルD1にマイグレーション適用 | `npm run db:migrate:local` |
 | ローカルD1にダミーデータ投入 | `npm run db:seed:local`（業務データを消してから共通ダミーデータを入れ直す） |
-| 共通ダミーデータの再生成 | `npm run seed:csv`（CSV）→ `npm run seed:build`（`seed/seed.sql`） |
+| 共通ダミーデータの再生成 | `npm run seed:csv`（CSV）→ `npm run seed:build`（`seed/seed.sql` と画面モック用の `src/data/fixtures.generated.ts`） |
+| 画面の CSS・JS を作る | `npm run build:assets`（`public/assets/`。`npm run dev`・デプロイの前に自動で実行される） |
 | 開発サーバー | `npm run dev`（http://localhost:8787） |
 
 ## 作業のルール
