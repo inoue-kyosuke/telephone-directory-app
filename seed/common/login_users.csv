@@ -1,0 +1,7 @@
+email,transfer_target_id,note
+kikuchi@example.test,2,取次先「菊地」に対応
+masuoka@example.test,3,取次先「益岡」に対応
+kimura@example.test,4,取次先「木村」に対応
+sano@example.test,5,削除済みの取次先「佐野」のメールアドレス（自分宛ては表示されない）
+uketsuke@example.test,,取次先に対応しない（電話を受ける側）
+shinjin@example.test,,取次先に対応しない（電話を受ける側・新人）

@@ -1,0 +1,6 @@
+id,display_name,email,sort_order,deleted_at
+1,社長,,1,
+2,菊地,kikuchi@example.test,2,
+3,益岡,masuoka@example.test,3,
+4,木村,kimura@example.test,4,
+5,佐野,sano@example.test,5,2026-11-10T01:00:00Z

@@ -21,7 +21,8 @@
 | Format の自動修正 | `npm run format` |
 | テストだけ | `npm test` |
 | ローカルD1にマイグレーション適用 | `npm run db:migrate:local` |
-| ローカルD1にダミーデータ投入 | `npm run db:seed:local` |
+| ローカルD1にダミーデータ投入 | `npm run db:seed:local`（業務データを消してから共通ダミーデータを入れ直す） |
+| 共通ダミーデータの再生成 | `npm run seed:csv`（CSV）→ `npm run seed:build`（`seed/seed.sql`） |
 | 開発サーバー | `npm run dev`（http://localhost:8787） |
 
 ## 作業のルール
@@ -31,6 +32,7 @@
 - 本番環境へのデプロイ（`npm run deploy`）・削除（`npm run destroy`）は、人に言われたときだけ実行する
 - `.env` / `.dev.vars` にはシークレットが入っている。中身を出力したりコミットしたりしない
 - `seed/` やテストに実在の会社名・人名・電話番号を入れない（架空の値を使う）
+- 共通ダミーデータ（`seed/common/*.csv`）は全員共通。CSV や `seed/seed.sql` を直接編集せず、`scripts/generate-dummy-csv.ts` を直して再生成する
 
 ## DB・マイグレーション
 
