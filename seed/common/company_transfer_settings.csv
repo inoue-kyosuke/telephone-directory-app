@@ -1,0 +1,13 @@
+company_id,target_id,status
+1,2,block
+1,1,connect
+2,1,connect
+3,3,connect
+3,4,block
+5,2,connect
+6,2,connect
+6,3,block
+15,1,connect
+22,5,connect
+27,1,connect
+29,2,block

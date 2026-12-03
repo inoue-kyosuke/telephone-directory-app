@@ -1,0 +1,12 @@
+contact_id,target_id,status
+2,2,block
+2,1,connect
+6,2,connect
+6,4,block
+8,2,connect
+9,2,block
+9,3,connect
+20,3,connect
+43,1,block
+49,2,connect
+52,2,connect
