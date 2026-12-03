@@ -12,13 +12,20 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/*
 
+# Claude Code: コンテナの中で開発ループを回す（docs/agents/loop.md）
+# 更新はイメージの作り直しで行う（node ユーザーはグローバルの npm に書けないため自動更新は止める）
+RUN npm install -g @anthropic-ai/claude-code \
+  && npm cache clean --force
+
 ENV WRANGLER_SEND_METRICS=false \
-    NPM_CONFIG_UPDATE_NOTIFIER=false
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CONFIG_DIR=/home/node/.claude
 
 # 名前付きボリュームをマウントする場所を node ユーザー所有で作っておく
 # （ボリュームの初回作成時に所有者が引き継がれる）
-RUN mkdir -p /app/node_modules /app/.wrangler /home/node/.config/.wrangler /home/node/.config/gh \
-  && chown -R node:node /app /home/node/.config
+RUN mkdir -p /app/node_modules /app/.wrangler /home/node/.config/.wrangler /home/node/.config/gh /home/node/.claude \
+  && chown -R node:node /app /home/node/.config /home/node/.claude
 
 USER node
 WORKDIR /app

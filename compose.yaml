@@ -19,8 +19,11 @@ services:
       - wrangler_state:/app/.wrangler
       # gh auth login の結果をコンテナを作り直しても残す
       - gh_config:/home/node/.config/gh
+      # Claude Code のログイン情報・設定・会話履歴を残す
+      - claude_config:/home/node/.claude
 
 volumes:
   node_modules:
   wrangler_state:
   gh_config:
+  claude_config:

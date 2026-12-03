@@ -40,9 +40,13 @@ Claude Code が `ready-for-agent` の Issue を1件ずつ片付けるときの�
 
 ## 初回の準備（人がやる）
 
+ループは devcontainer の中で回す。`gh` と Claude Code はイメージに入っている（`Dockerfile`）。
+ログイン情報はボリューム（`gh_config` / `claude_config`）に残るので、作り直しても1回でよい。
+
 ```sh
-# gh のログイン（コンテナ内なら devcontainer を作り直したあとに）
+# devcontainer の中のターミナルで
 gh auth login
+claude          # 初回はログインを求められる
 # トリアージ用ラベルを作る（docs/agents/triage-labels.md）
 gh label create needs-triage    --color ededed --description "Maintainer needs to evaluate this issue"
 gh label create needs-info      --color fbca04 --description "Waiting on reporter for more information"
