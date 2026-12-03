@@ -18,3 +18,6 @@ coverage/
 Thumbs.db
 *.log
 Logs/
+
+# Claude Code の Stop hook が使う状態ファイル
+.claude/.check-state.json
