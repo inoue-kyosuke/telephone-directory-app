@@ -22,13 +22,13 @@ export async function renderPage(
   title: string,
   current: NavKey | null,
   body: Child,
-  status: 200 | 404 | 409 | 422 = 200,
+  status: 200 | 404 | 409 | 422 | 501 = 200,
 ) {
   const header = await c.var.data.getHeader(c.var.userEmail);
   const done = c.req.query("done");
   const notice = done && done in DONE_MESSAGES ? DONE_MESSAGES[done as Done] : null;
   return c.html(
-    <Layout title={title} header={header} current={current} notice={notice} mockScenario={c.var.mockScenario}>
+    <Layout title={title} header={header} current={current} notice={notice} mock={c.var.mock}>
       {body}
     </Layout>,
     status,
