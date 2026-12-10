@@ -1,9 +1,9 @@
 // D1 版のデータ源。DataSource（source.ts）を D1 で実装する。
-// 全メソッドがそろうまでは src/index.tsx から使わない。未実装のメソッドは呼ぶと例外を投げる。
+// 未実装のメソッドは呼ぶと例外を投げる（reject する）。src/index.tsx から使うと、未実装の画面はエラーになる。
 
 import type { CompanyInput, ContactInput } from "../domain/forms.ts";
 import { normalizeText } from "../domain/search.ts";
-import type { WriteResult } from "../domain/types.ts";
+import type { Company, CompanyDetail, Contact, SettingUpdate, TransferRow, WriteResult } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
 /** 未実装のメソッド。DataSource の約束どおり、同期の例外ではなく reject した Promise を返す */
@@ -40,13 +40,155 @@ function findByRequestToken(db: D1Database, table: PartyTable, requestToken: str
   return db.prepare(`SELECT id FROM ${table} WHERE request_token = ?`).bind(requestToken).first<number>("id");
 }
 
+/** 取次設定の表（DB設計 6.1）。contactId が null なら担当者側はすべて未設定 */
+function transferRowsStatement(db: D1Database, companyId: number, contactId: number | null): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT
+         t.id                         AS target_id,
+         t.display_name,
+         COALESCE(cs.status, 'unset') AS company_status,
+         COALESCE(ps.status, 'unset') AS contact_status,
+         CASE
+           WHEN ps.status IS NOT NULL THEN 'contact'
+           WHEN cs.status IS NOT NULL THEN 'company'
+           ELSE NULL
+         END                          AS preferred_side
+       FROM transfer_targets t
+       LEFT JOIN company_transfer_settings cs ON cs.target_id = t.id AND cs.company_id = ?
+       LEFT JOIN contact_transfer_settings ps ON ps.target_id = t.id AND ps.contact_id = ?
+       WHERE t.deleted_at IS NULL
+       ORDER BY t.sort_order, t.id`,
+    )
+    .bind(companyId, contactId);
+}
+
+/** 担当者ごとの取次設定の表の1行（contact_id 付き） */
+type ContactTransferRow = TransferRow & { contact_id: number };
+
+/**
+ * 有効な担当者ごとの取次設定の表を1つの SELECT で読む（DB設計 6.1 を担当者の数だけ並べたもの）。
+ * 担当者の数だけ文を発行しないため、担当者 × 取次先を1回で取り出し、JS で担当者ごとに分ける。
+ * where は担当者の絞り込み。呼び出し側で固定した文だけを渡す。
+ */
+function contactTransferRowsStatement(
+  db: D1Database,
+  where: "ct.company_id = ?" | "ct.id = ?",
+  value: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT
+         ct.id                        AS contact_id,
+         t.id                         AS target_id,
+         t.display_name,
+         COALESCE(cs.status, 'unset') AS company_status,
+         COALESCE(ps.status, 'unset') AS contact_status,
+         CASE
+           WHEN ps.status IS NOT NULL THEN 'contact'
+           WHEN cs.status IS NOT NULL THEN 'company'
+           ELSE NULL
+         END                          AS preferred_side
+       FROM contacts ct
+       CROSS JOIN transfer_targets t
+       LEFT JOIN company_transfer_settings cs ON cs.target_id = t.id AND cs.company_id = ct.company_id
+       LEFT JOIN contact_transfer_settings ps ON ps.target_id = t.id AND ps.contact_id = ct.id
+       WHERE ${where} AND ct.deleted_at IS NULL AND t.deleted_at IS NULL
+       ORDER BY ct.id, t.sort_order, t.id`,
+    )
+    .bind(value);
+}
+
+/** contactTransferRowsStatement の結果を担当者ごとに分ける */
+function groupByContact(rows: ContactTransferRow[]): Map<number, TransferRow[]> {
+  const grouped = new Map<number, TransferRow[]>();
+  for (const { contact_id, ...row } of rows) {
+    const list = grouped.get(contact_id) ?? [];
+    list.push(row);
+    grouped.set(contact_id, list);
+  }
+  return grouped;
+}
+
+/** 取次設定の行の最終更新。削除済みの取次先の行は出さない */
+function settingUpdatesStatement(
+  db: D1Database,
+  owner: { kind: "company" | "contact"; id: number },
+): D1PreparedStatement {
+  // テーブル名・列名は kind から固定の値を選ぶ
+  const [table, column] =
+    owner.kind === "company"
+      ? ["company_transfer_settings", "company_id"]
+      : ["contact_transfer_settings", "contact_id"];
+  return db
+    .prepare(
+      `SELECT s.target_id, s.updated_by, s.updated_at
+       FROM ${table} s
+       JOIN transfer_targets t ON t.id = s.target_id
+       WHERE s.${column} = ? AND t.deleted_at IS NULL
+       ORDER BY t.sort_order, t.id`,
+    )
+    .bind(owner.id);
+}
+
 export function createD1DataSource(db: D1Database): DataSource {
   return {
-    getHeader: notImplemented,
+    async getHeader(userEmail) {
+      // ログインユーザーに対応する有効な取次先と、その宛先の未対処件数（DB設計 6.2）。
+      // COLLATE NOCASE は英字（ASCII）だけの大文字小文字を区別しない。メールアドレスは英字なのでこれで足りる
+      const me = await db
+        .prepare(
+          `SELECT t.id, t.display_name,
+             (SELECT COUNT(*) FROM call_memos m
+              WHERE m.addressee_id = t.id AND m.deleted_at IS NULL AND m.handled_at IS NULL) AS unhandled
+           FROM transfer_targets t
+           WHERE t.email = ? COLLATE NOCASE AND t.deleted_at IS NULL`,
+        )
+        .bind(userEmail)
+        .first<{ id: number; display_name: string; unhandled: number }>();
+      if (me === null) return { userEmail, myTarget: null, myUnhandledCount: null };
+      return {
+        userEmail,
+        myTarget: { id: me.id, display_name: me.display_name },
+        myUnhandledCount: me.unhandled,
+      };
+    },
+
     searchParties: notImplemented,
 
-    getCompanyDetail: notImplemented,
-    listCompanyOptions: notImplemented,
+    async getCompanyDetail(id) {
+      // batch は1トランザクションなので、会社・担当者・取次設定が同じ時点の値になる
+      const [company, transfer, settingUpdates, contacts, memberTransfers] = await db.batch<unknown>([
+        db.prepare("SELECT * FROM companies WHERE id = ? AND deleted_at IS NULL").bind(id),
+        transferRowsStatement(db, id, null),
+        settingUpdatesStatement(db, { kind: "company", id }),
+        db
+          .prepare("SELECT * FROM contacts WHERE company_id = ? AND deleted_at IS NULL ORDER BY kana_norm, id")
+          .bind(id),
+        contactTransferRowsStatement(db, "ct.company_id = ?", id),
+      ]);
+      const row = company?.results[0] as Company | undefined;
+      if (row === undefined) return null;
+
+      const transfers = groupByContact((memberTransfers?.results ?? []) as ContactTransferRow[]);
+      const detail: CompanyDetail = {
+        company: row,
+        transfer: (transfer?.results ?? []) as TransferRow[],
+        settingUpdates: (settingUpdates?.results ?? []) as SettingUpdate[],
+        contacts: ((contacts?.results ?? []) as Contact[]).map((contact) => ({
+          contact,
+          transfer: transfers.get(contact.id) ?? [],
+        })),
+      };
+      return detail;
+    },
+
+    async listCompanyOptions() {
+      const { results } = await db
+        .prepare("SELECT id, name, name_kana FROM companies WHERE deleted_at IS NULL ORDER BY kana_norm, id")
+        .all<{ id: number; name: string | null; name_kana: string }>();
+      return results.map((c) => ({ id: c.id, label: c.name ? `${c.name}（${c.name_kana}）` : c.name_kana }));
+    },
     findCompanyDuplicates: notImplemented,
 
     async createCompany(input: CompanyInput, requestToken, linkMemoId, user) {
@@ -134,7 +276,30 @@ export function createD1DataSource(db: D1Database): DataSource {
       return { ok: true, id };
     },
 
-    getContactDetail: notImplemented,
+    async getContactDetail(id) {
+      // batch は1トランザクションなので、担当者・所属会社・取次設定が同じ時点の値になる
+      const [contact, company, transfer, settingUpdates] = await db.batch<unknown>([
+        db.prepare("SELECT * FROM contacts WHERE id = ? AND deleted_at IS NULL").bind(id),
+        db
+          .prepare(
+            `SELECT co.* FROM companies co JOIN contacts ct ON ct.company_id = co.id
+             WHERE ct.id = ? AND co.deleted_at IS NULL`,
+          )
+          .bind(id),
+        contactTransferRowsStatement(db, "ct.id = ?", id),
+        settingUpdatesStatement(db, { kind: "contact", id }),
+      ]);
+      const contactRow = contact?.results[0] as Contact | undefined;
+      const companyRow = company?.results[0] as Company | undefined;
+      if (contactRow === undefined || companyRow === undefined) return null;
+      return {
+        contact: contactRow,
+        company: companyRow,
+        transfer: groupByContact((transfer?.results ?? []) as ContactTransferRow[]).get(id) ?? [],
+        settingUpdates: (settingUpdates?.results ?? []) as SettingUpdate[],
+      };
+    },
+
     findContactDuplicates: notImplemented,
     async createContact(input: ContactInput, requestToken, linkMemoId, user) {
       if (linkMemoId !== null) return notImplemented();
