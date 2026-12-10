@@ -1,6 +1,7 @@
 // D1 版のデータ源。DataSource（source.ts）を D1 で実装する。
 // 未実装のメソッドは呼ぶと例外を投げる（reject する）。src/index.tsx から使うと、未実装の画面はエラーになる。
 
+import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput } from "../domain/forms.ts";
 import { normalizeText } from "../domain/search.ts";
 import type { Company, CompanyDetail, Contact, SettingUpdate, TransferRow, WriteResult } from "../domain/types.ts";
@@ -189,7 +190,33 @@ export function createD1DataSource(db: D1Database): DataSource {
         .all<{ id: number; name: string | null; name_kana: string }>();
       return results.map((c) => ({ id: c.id, label: c.name ? `${c.name}（${c.name_kana}）` : c.name_kana }));
     },
-    findCompanyDuplicates: notImplemented,
+    async findCompanyDuplicates(input, excludeId) {
+      // 判定と文言はモック版と同じ（仕様書 6.4 は「案」。決まったら直す）。excludeId は編集中の会社
+      const nameNorm = normOrNull(input.name);
+      const kanaNorm = normalizeText(input.name_kana);
+      const { results } = await db
+        .prepare(
+          `SELECT id, name, name_kana, name_norm, kana_norm, phone FROM companies
+           WHERE deleted_at IS NULL AND (? IS NULL OR id <> ?)
+             AND (name_norm = ? OR kana_norm = ? OR phone = ?)
+           ORDER BY id`,
+        )
+        .bind(excludeId, excludeId, nameNorm, kanaNorm, input.phone)
+        .all<Pick<Company, "id" | "name" | "name_kana" | "name_norm" | "kana_norm" | "phone">>();
+      const warnings: string[] = [];
+      for (const c of results) {
+        // 会社名とよみがなの両方が一致したら「同じ会社名」だけを出す
+        if (nameNorm !== null && c.name_norm === nameNorm) {
+          warnings.push(`同じ会社名の会社「${displayName(c)}」が登録されています`);
+        } else if (c.kana_norm === kanaNorm) {
+          warnings.push(`同じよみがなの会社「${displayName(c)}」が登録されています`);
+        }
+        if (input.phone !== null && c.phone === input.phone) {
+          warnings.push(`同じ電話番号の会社「${displayName(c)}」が登録されています`);
+        }
+      }
+      return warnings;
+    },
 
     async createCompany(input: CompanyInput, requestToken, linkMemoId, user) {
       if (linkMemoId !== null) return notImplemented();
@@ -300,7 +327,45 @@ export function createD1DataSource(db: D1Database): DataSource {
       };
     },
 
-    findContactDuplicates: notImplemented,
+    async findContactDuplicates(input, excludeId) {
+      // 判定と文言はモック版と同じ（DB設計 4.2。仕様書 6.4 は「案」）。excludeId は編集中の担当者
+      // - 登録不可: 同じ会社の有効な担当者で（氏名 または よみがな）かつ電話番号が一致
+      // - 警告: 他の有効な担当者（別会社を含む）と電話番号が一致
+      const nameNorm = normOrNull(input.name);
+      const kanaNorm = normalizeText(input.name_kana);
+      const { results } = await db
+        .prepare(
+          `SELECT ct.company_id, ct.name, ct.name_kana, ct.name_norm, ct.kana_norm,
+                  co.name AS company_name, co.name_kana AS company_name_kana
+           FROM contacts ct
+           LEFT JOIN companies co ON co.id = ct.company_id
+           WHERE ct.deleted_at IS NULL AND (? IS NULL OR ct.id <> ?) AND ct.phone = ?
+           ORDER BY ct.id`,
+        )
+        .bind(excludeId, excludeId, input.phone)
+        .all<{
+          company_id: number;
+          name: string | null;
+          name_kana: string;
+          name_norm: string | null;
+          kana_norm: string;
+          company_name: string | null;
+          company_name_kana: string | null;
+        }>();
+      const blocked = results.some(
+        (c) =>
+          c.company_id === input.company_id &&
+          ((nameNorm !== null && c.name_norm === nameNorm) || c.kana_norm === kanaNorm),
+      );
+      const warnings = results.map((c) => {
+        const company =
+          c.company_name_kana === null
+            ? ""
+            : `（${displayName({ name: c.company_name, name_kana: c.company_name_kana })}）`;
+        return `同じ電話番号の担当者「${displayName(c)}${company}」が登録されています`;
+      });
+      return { blocked: blocked ? "同じ会社に同じ氏名・電話番号の担当者が登録済みです" : null, warnings };
+    },
     async createContact(input: ContactInput, requestToken, linkMemoId, user) {
       if (linkMemoId !== null) return notImplemented();
       const now = nowUtc();
