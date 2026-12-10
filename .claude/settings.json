@@ -2,5 +2,79 @@
   "enabledPlugins": {
     "mattpocock-skills@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(npm run check)",
+      "Bash(npm run format)",
+      "Bash(npm run lint)",
+      "Bash(npm run typecheck)",
+      "Bash(npm test)",
+      "Bash(npm test *)",
+      "Bash(npm run test *)",
+      "Bash(npx vitest run *)",
+      "Bash(npm run build:assets)",
+      "Bash(npm run db:migrate:local)",
+      "Bash(npm run db:seed:local)",
+      "Bash(npm run seed:csv)",
+      "Bash(npm run seed:build)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(gh auth status)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(git switch *)",
+      "Bash(git fetch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push -u origin feature/*)",
+      "Bash(git push origin feature/*)",
+      "Bash(gh issue list *)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue comment *)",
+      "Bash(gh issue edit *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run list *)",
+      "Bash(gh run view *)"
+    ],
+    "deny": [
+      "Bash(npm run deploy *)",
+      "Bash(npm run deploy)",
+      "Bash(npm run destroy *)",
+      "Bash(npm run destroy)",
+      "Bash(npx wrangler deploy *)",
+      "Bash(npx wrangler delete *)",
+      "Bash(npx wrangler d1 * --remote *)",
+      "Bash(npx wrangler secret *)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force *)",
+      "Bash(git push * main *)",
+      "Bash(git push origin main)",
+      "Bash(gh pr merge *)",
+      "Bash(gh repo delete *)",
+      "Read(./.env)",
+      "Read(./.dev.vars)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-on-stop.mjs\"",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
   }
 }

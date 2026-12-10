@@ -58,6 +58,10 @@
 
 ## Agent skills
 
+### 開発ループ
+
+`ready-for-agent` の Issue を1件ずつ実装して PR を作る手順は `docs/agents/loop.md`。終了時には Stop hook が `npm run check` を自動で実行し、失敗したら終了を止める。
+
 ### Issue tracker
 
 Issues are tracked in GitHub Issues (via the `gh` CLI). See `docs/agents/issue-tracker.md`.

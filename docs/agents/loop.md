@@ -1,0 +1,56 @@
+# 開発ループ（Issue → 実装 → 検証 → PR）
+
+Claude Code が `ready-for-agent` の Issue を1件ずつ片付けるときの手順。人が確認するのは PR だけにする。
+
+## 1周の流れ
+
+1. **Issue を選ぶ**: `gh issue list --label ready-for-agent --state open`。番号を指定されたらそれを使う
+2. **読む**: `gh issue view <番号> --json number,title,body,labels,comments`。Issue が参照する仕様書・DB設計の節と `GLOSSARY.md` も読む
+3. **ブランチを切る**: `git switch -c feature/issue-<番号>-<短い英語名> main`
+4. **実装する**: `/tdd` の進め方で、受け入れ条件（AC）を1つずつテストにしてから実装する
+5. **検証する**: `npm run check`。Stop hook（`.claude/hooks/check-on-stop.mjs`）も終了前に自動で実行し、失敗したら終了を止める
+6. **自己レビュー**: `/code-review` で差分を見直し、指摘を直してもう一度 `npm run check`
+7. **PR を作る**: `git push -u origin <ブランチ>` → `gh pr create`。本文に `Closes #<番号>`、満たした AC の一覧、人に判断してほしい点を書く
+8. **報告する**: PR の URL と、やらなかったこと・迷ったことを短く伝えて終える
+
+## 止まって人に聞くとき
+
+次のどれかに当たったら、実装を進めずに Issue にコメント（`gh issue comment`）して終える。ラベルは `needs-info` に変える。
+
+- 仕様書・DB設計・議事録の内容が食い違っている（CLAUDE.md のルール）
+- AC が「案」で、決まっていない内容に実装が左右される
+- Issue の範囲を超える変更（マイグレーションの追加、技術の追加、他の画面の作り直し）が必要になる
+- `npm run check` が3回直しても通らない
+
+## やってはいけないこと
+
+- `main` への直接の push、`gh pr merge`、デプロイ・削除（`.claude/settings.json` の deny でも止めている）
+- テストを消す・`skip` する・期待値を実装に合わせて書き換えて check を通すこと
+- 1つの PR に複数の Issue を混ぜること
+
+## Issue の書き方（`ready-for-agent` にする条件）
+
+人が `ready-for-agent` を付ける前に、次がそろっているか確かめる。テンプレートは `docs/agents/issue-drafts/` の例を参照。
+
+- **目的**: 何のための変更か（1〜2行）
+- **範囲**: 触ってよいファイル・作るもの。**範囲外**も書く
+- **受け入れ条件**: 仕様書の AC の ID（`AC-CO-01` など）か、テストで確かめられる文。「決定」の AC だけを入れ、「案」は範囲外にする
+- **参照**: 仕様書・DB設計の節番号
+- **大きさ**: 1つの PR で終わる（目安: 変更ファイル10個以内）
+
+## 初回の準備（人がやる）
+
+ループは devcontainer の中で回す。`gh` と Claude Code はイメージに入っている（`Dockerfile`）。
+ログイン情報はボリューム（`gh_config` / `claude_config`）に残るので、作り直しても1回でよい。
+
+```sh
+# devcontainer の中のターミナルで
+gh auth login
+claude          # 初回はログインを求められる
+# トリアージ用ラベルを作る（docs/agents/triage-labels.md）
+gh label create needs-triage    --color ededed --description "Maintainer needs to evaluate this issue"
+gh label create needs-info      --color fbca04 --description "Waiting on reporter for more information"
+gh label create ready-for-agent --color 0e8a16 --description "Fully specified, ready for an AFK agent"
+gh label create ready-for-human --color 1d76db --description "Requires human implementation"
+gh label create wontfix         --color ffffff --description "Will not be actioned"
+```
