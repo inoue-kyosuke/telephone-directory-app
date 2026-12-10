@@ -3,8 +3,16 @@
 
 import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput } from "../domain/forms.ts";
-import { normalizeText } from "../domain/search.ts";
-import type { Company, CompanyDetail, Contact, SettingUpdate, TransferRow, WriteResult } from "../domain/types.ts";
+import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
+import type {
+  Company,
+  CompanyDetail,
+  Contact,
+  SearchCompany,
+  SettingUpdate,
+  TransferRow,
+  WriteResult,
+} from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
 /** 未実装のメソッド。DataSource の約束どおり、同期の例外ではなく reject した Promise を返す */
@@ -41,11 +49,8 @@ function findByRequestToken(db: D1Database, table: PartyTable, requestToken: str
   return db.prepare(`SELECT id FROM ${table} WHERE request_token = ?`).bind(requestToken).first<number>("id");
 }
 
-/** 取次設定の表（DB設計 6.1）。contactId が null なら担当者側はすべて未設定 */
-function transferRowsStatement(db: D1Database, companyId: number, contactId: number | null): D1PreparedStatement {
-  return db
-    .prepare(
-      `SELECT
+/** 取次設定の表の「優先」（DB設計 6.1 の CASE。仕様書 5.4.3） */
+const TRANSFER_COLUMNS = `
          t.id                         AS target_id,
          t.display_name,
          COALESCE(cs.status, 'unset') AS company_status,
@@ -54,14 +59,31 @@ function transferRowsStatement(db: D1Database, companyId: number, contactId: num
            WHEN ps.status IS NOT NULL THEN 'contact'
            WHEN cs.status IS NOT NULL THEN 'company'
            ELSE NULL
-         END                          AS preferred_side
-       FROM transfer_targets t
-       LEFT JOIN company_transfer_settings cs ON cs.target_id = t.id AND cs.company_id = ?
-       LEFT JOIN contact_transfer_settings ps ON ps.target_id = t.id AND ps.contact_id = ?
-       WHERE t.deleted_at IS NULL
-       ORDER BY t.sort_order, t.id`,
+         END                          AS preferred_side`;
+
+/** ids の数だけ並べたプレースホルダ（?, ?, ...） */
+const placeholders = (ids: number[]) => ids.map(() => "?").join(", ");
+
+/** 会社ごとの取次設定の表の1行（company_id 付き） */
+type CompanyTransferRow = TransferRow & { company_id: number };
+
+/**
+ * 有効な会社ごとの会社単位の取次設定の表を1つの SELECT で読む（DB設計 6.1 で担当者を NULL にしたもの）。
+ * 会社 × 有効な取次先を1回で取り出し、groupBy で会社ごとに分ける。
+ */
+function companyTransferRowsStatement(db: D1Database, companyIds: number[]): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT co.id AS company_id, ${TRANSFER_COLUMNS}
+       FROM companies co
+       CROSS JOIN transfer_targets t
+       LEFT JOIN company_transfer_settings cs ON cs.target_id = t.id AND cs.company_id = co.id
+       -- 会社単位の表なので担当者設定は無い（DB設計 6.1 で :contact_id に NULL を渡したのと同じ）
+       LEFT JOIN contact_transfer_settings ps ON ps.contact_id = NULL
+       WHERE co.id IN (${placeholders(companyIds)}) AND co.deleted_at IS NULL AND t.deleted_at IS NULL
+       ORDER BY co.id, t.sort_order, t.id`,
     )
-    .bind(companyId, contactId);
+    .bind(...companyIds);
 }
 
 /** 担当者ごとの取次設定の表の1行（contact_id 付き） */
@@ -69,27 +91,19 @@ type ContactTransferRow = TransferRow & { contact_id: number };
 
 /**
  * 有効な担当者ごとの取次設定の表を1つの SELECT で読む（DB設計 6.1 を担当者の数だけ並べたもの）。
- * 担当者の数だけ文を発行しないため、担当者 × 取次先を1回で取り出し、JS で担当者ごとに分ける。
- * where は担当者の絞り込み。呼び出し側で固定した文だけを渡す。
+ * 担当者の数だけ文を発行しないため、担当者 × 有効な取次先を1回で取り出し、groupBy で担当者ごとに分ける。
  */
 function contactTransferRowsStatement(
   db: D1Database,
-  where: "ct.company_id = ?" | "ct.id = ?",
-  value: number,
+  filter: { companyIds: number[] } | { contactId: number },
 ): D1PreparedStatement {
+  const [where, values] =
+    "contactId" in filter
+      ? ["ct.id = ?", [filter.contactId]]
+      : [`ct.company_id IN (${placeholders(filter.companyIds)})`, filter.companyIds];
   return db
     .prepare(
-      `SELECT
-         ct.id                        AS contact_id,
-         t.id                         AS target_id,
-         t.display_name,
-         COALESCE(cs.status, 'unset') AS company_status,
-         COALESCE(ps.status, 'unset') AS contact_status,
-         CASE
-           WHEN ps.status IS NOT NULL THEN 'contact'
-           WHEN cs.status IS NOT NULL THEN 'company'
-           ELSE NULL
-         END                          AS preferred_side
+      `SELECT ct.id AS contact_id, ${TRANSFER_COLUMNS}
        FROM contacts ct
        CROSS JOIN transfer_targets t
        LEFT JOIN company_transfer_settings cs ON cs.target_id = t.id AND cs.company_id = ct.company_id
@@ -97,18 +111,38 @@ function contactTransferRowsStatement(
        WHERE ${where} AND ct.deleted_at IS NULL AND t.deleted_at IS NULL
        ORDER BY ct.id, t.sort_order, t.id`,
     )
-    .bind(value);
+    .bind(...values);
 }
 
-/** contactTransferRowsStatement の結果を担当者ごとに分ける */
-function groupByContact(rows: ContactTransferRow[]): Map<number, TransferRow[]> {
+/** 会社・担当者ごとの取次設定の表を、会社・担当者の id ごとに分ける（取次先の並び順は保つ） */
+function groupBy<K extends "company_id" | "contact_id">(
+  rows: (TransferRow & Record<K, number>)[],
+  key: K,
+): Map<number, TransferRow[]> {
   const grouped = new Map<number, TransferRow[]>();
-  for (const { contact_id, ...row } of rows) {
-    const list = grouped.get(contact_id) ?? [];
-    list.push(row);
-    grouped.set(contact_id, list);
+  for (const row of rows) {
+    const { target_id, display_name, company_status, contact_status, preferred_side } = row;
+    const list = grouped.get(row[key]) ?? [];
+    list.push({ target_id, display_name, company_status, contact_status, preferred_side });
+    grouped.set(row[key], list);
   }
   return grouped;
+}
+
+/**
+ * 検索語に一致するかの SQL の条件（仕様書 5.5、DB設計 4.1 の LIKE による部分一致）。
+ * 検索語は ?1 で1つだけ渡す（likePattern で作った値）。文字は正規化した会社名・よみがな、数字は電話番号。
+ * alias は呼び出し側で固定した値だけを渡す
+ */
+function matchCondition(term: SearchTerm, alias: "co" | "ct"): string {
+  const like = (column: string) => `COALESCE(${alias}.${column} LIKE ?1 ESCAPE '\\', 0)`;
+  if (term.kind === "digits") return like("phone");
+  return `(${like("name_norm")} OR ${like("kana_norm")})`;
+}
+
+/** 部分一致の LIKE のパターン。検索語の中の % _ \ は文字として扱う */
+function likePattern(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
 /** 取次設定の行の最終更新。削除済みの取次先の行は出さない */
@@ -155,26 +189,100 @@ export function createD1DataSource(db: D1Database): DataSource {
       };
     },
 
-    searchParties: notImplemented,
+    async searchParties(term, page) {
+      // 結果はモック版と同じ（仕様書 5.5 の「案:詳細」もモック版に合わせる）
+      const pattern = likePattern(term.kind === "digits" ? term.digits : term.text);
+      // 1) ヒットした会社を、電話番号が完全一致した会社 → よみがな順 に並べる（会社の数え方・並び）
+      const phoneMatched =
+        term.kind === "digits"
+          ? `(co.phone = ?2 OR EXISTS (SELECT 1 FROM contacts p
+               WHERE p.company_id = co.id AND p.deleted_at IS NULL AND p.phone = ?2))`
+          : "0";
+      const { results: hits } = await db
+        .prepare(
+          `SELECT id, company_hit, phone_matched FROM (
+             SELECT co.id, co.kana_norm,
+               ${matchCondition(term, "co")} AS company_hit,
+               EXISTS (SELECT 1 FROM contacts ct
+                 WHERE ct.company_id = co.id AND ct.deleted_at IS NULL AND ${matchCondition(term, "ct")}) AS contact_hit,
+               ${phoneMatched} AS phone_matched
+             FROM companies co
+             WHERE co.deleted_at IS NULL
+           )
+           WHERE company_hit OR contact_hit
+           ORDER BY phone_matched DESC, kana_norm, id`,
+        )
+        // ?1 は部分一致のパターン、?2 は完全一致を見る電話番号（数字の検索語のときだけ）
+        .bind(...(term.kind === "digits" ? [pattern, term.digits] : [pattern]))
+        .all<{ id: number; company_hit: number; phone_matched: number }>();
+
+      const totalPages = Math.max(1, Math.ceil(hits.length / SEARCH_PAGE_SIZE));
+      const current = Math.min(Math.max(1, page), totalPages);
+      const pageHits = hits.slice((current - 1) * SEARCH_PAGE_SIZE, current * SEARCH_PAGE_SIZE);
+      if (pageHits.length === 0) return { companies: [], totalCompanies: hits.length, page: current, totalPages };
+
+      // 2) そのページの会社・所属する有効な担当者・取次設定をまとめて読む
+      const ids = pageHits.map((h) => h.id);
+      const [companies, members, companyTransfers, contactTransfers] = await db.batch<unknown>([
+        db.prepare(`SELECT * FROM companies WHERE id IN (${placeholders(ids)}) AND deleted_at IS NULL`).bind(...ids),
+        db
+          .prepare(
+            `SELECT ct.*, ${matchCondition(term, "ct")} AS hit FROM contacts ct
+             WHERE ct.company_id IN (${placeholders(ids)}) AND ct.deleted_at IS NULL
+             ORDER BY ct.kana_norm, ct.id`,
+          )
+          // ?1 は部分一致のパターン。会社の id は ?2 以降に入る
+          .bind(pattern, ...ids),
+        companyTransferRowsStatement(db, ids),
+        contactTransferRowsStatement(db, { companyIds: ids }),
+      ]);
+      const companyById = new Map(((companies?.results ?? []) as Company[]).map((c) => [c.id, c]));
+      const companyTransfer = groupBy((companyTransfers?.results ?? []) as CompanyTransferRow[], "company_id");
+      const contactTransfer = groupBy((contactTransfers?.results ?? []) as ContactTransferRow[], "contact_id");
+      const memberRows = (members?.results ?? []) as (Contact & { hit: number })[];
+
+      const result: SearchCompany[] = [];
+      for (const h of pageHits) {
+        const company = companyById.get(h.id);
+        // 1) と 2) の間に削除された会社は出さない
+        if (company === undefined) continue;
+        const all = memberRows.filter((m) => m.company_id === h.id);
+        // 会社がヒットしたら担当者を全員、担当者だけがヒットしたらその担当者だけを出す（仕様書 5.5）
+        const shown = h.company_hit ? all : all.filter((m) => m.hit);
+        // 1) と 2) の間に担当者が削除され、ヒットした担当者がいなくなった会社は出さない
+        if (shown.length === 0 && !h.company_hit) continue;
+        result.push({
+          company,
+          phoneMatched: h.phone_matched === 1,
+          companyTransfer: companyTransfer.get(h.id) ?? [],
+          contacts: shown.map(({ hit: _hit, ...contact }) => ({
+            contact,
+            transfer: contactTransfer.get(contact.id) ?? [],
+          })),
+          showingAllContacts: shown.length === all.length,
+        });
+      }
+      return { companies: result, totalCompanies: hits.length, page: current, totalPages };
+    },
 
     async getCompanyDetail(id) {
       // batch は1トランザクションなので、会社・担当者・取次設定が同じ時点の値になる
       const [company, transfer, settingUpdates, contacts, memberTransfers] = await db.batch<unknown>([
         db.prepare("SELECT * FROM companies WHERE id = ? AND deleted_at IS NULL").bind(id),
-        transferRowsStatement(db, id, null),
+        companyTransferRowsStatement(db, [id]),
         settingUpdatesStatement(db, { kind: "company", id }),
         db
           .prepare("SELECT * FROM contacts WHERE company_id = ? AND deleted_at IS NULL ORDER BY kana_norm, id")
           .bind(id),
-        contactTransferRowsStatement(db, "ct.company_id = ?", id),
+        contactTransferRowsStatement(db, { companyIds: [id] }),
       ]);
       const row = company?.results[0] as Company | undefined;
       if (row === undefined) return null;
 
-      const transfers = groupByContact((memberTransfers?.results ?? []) as ContactTransferRow[]);
+      const transfers = groupBy((memberTransfers?.results ?? []) as ContactTransferRow[], "contact_id");
       const detail: CompanyDetail = {
         company: row,
-        transfer: (transfer?.results ?? []) as TransferRow[],
+        transfer: groupBy((transfer?.results ?? []) as CompanyTransferRow[], "company_id").get(id) ?? [],
         settingUpdates: (settingUpdates?.results ?? []) as SettingUpdate[],
         contacts: ((contacts?.results ?? []) as Contact[]).map((contact) => ({
           contact,
@@ -313,7 +421,7 @@ export function createD1DataSource(db: D1Database): DataSource {
              WHERE ct.id = ? AND co.deleted_at IS NULL`,
           )
           .bind(id),
-        contactTransferRowsStatement(db, "ct.id = ?", id),
+        contactTransferRowsStatement(db, { contactId: id }),
         settingUpdatesStatement(db, { kind: "contact", id }),
       ]);
       const contactRow = contact?.results[0] as Contact | undefined;
@@ -322,7 +430,7 @@ export function createD1DataSource(db: D1Database): DataSource {
       return {
         contact: contactRow,
         company: companyRow,
-        transfer: groupByContact((transfer?.results ?? []) as ContactTransferRow[]).get(id) ?? [],
+        transfer: groupBy((transfer?.results ?? []) as ContactTransferRow[], "contact_id").get(id) ?? [],
         settingUpdates: (settingUpdates?.results ?? []) as SettingUpdate[],
       };
     },
