@@ -2,8 +2,9 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!worker-configuration.d.ts", "!Logs"]
+    "includes": ["**", "!worker-configuration.d.ts", "!Logs", "!src/data/fixtures.generated.ts", "!public/assets"]
   },
+  "css": { "parser": { "tailwindDirectives": true } },
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2,

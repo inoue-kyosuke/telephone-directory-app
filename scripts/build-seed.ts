@@ -1,5 +1,6 @@
 // 共通ダミーデータ（seed/common/*.csv）から、このアプリのDB用の seed/seed.sql を作る: npm run seed:build
 // CSV は全員共通の形式。CSV にない列（検索用の正規化カラム・作成者・更新者など）はここで補う。
+// 同じ行から、画面モック用の仮データ src/data/fixtures.generated.ts も作る（DB と同じ値で画面を確認するため）。
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,8 +10,11 @@ type Row = Record<string, string | null>;
 
 const CSV_DIR = "seed/common";
 const OUT = "seed/seed.sql";
+const FIXTURES_OUT = "src/data/fixtures.generated.ts";
 const SEED_USER = "seed@example.test";
 const BASE_TIME = "2026-11-01T00:00:00Z";
+
+const tables: Record<string, Record<string, Value>[]> = {};
 
 const out: string[] = [
   "-- このファイルは scripts/build-seed.ts が seed/common/*.csv から生成する。直接編集しない",
@@ -118,13 +122,38 @@ for (const r of readCsv("call_memos.csv")) {
 writeFileSync(OUT, `${out.join("\n")}\n`);
 console.log(`${OUT} を生成しました`);
 
+writeFileSync(FIXTURES_OUT, fixturesSource());
+console.log(`${FIXTURES_OUT} を生成しました`);
+
 // ---------------------------------------------------------------- 補助関数
 
 function insert(table: string, row: Record<string, Value>) {
+  tables[table] = [...(tables[table] ?? []), row];
   const cols = Object.keys(row);
   out.push(
     `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((c) => sqlValue(row[c] ?? null)).join(", ")});`,
   );
+}
+
+// 仮データ: DB に入る行を、DB の既定値（version・request_token）を補って TypeScript の値として書き出す
+function fixturesSource() {
+  const withDefaults = (rows: Record<string, Value>[], extra: Record<string, Value>) =>
+    rows.map((row) => ({ ...row, ...extra }));
+  const data = {
+    transfer_targets: withDefaults(tables.transfer_targets ?? [], { version: 1 }),
+    companies: withDefaults(tables.companies ?? [], { version: 1, request_token: null }),
+    contacts: withDefaults(tables.contacts ?? [], { version: 1, request_token: null }),
+    company_transfer_settings: tables.company_transfer_settings ?? [],
+    contact_transfer_settings: tables.contact_transfer_settings ?? [],
+    call_memos: withDefaults(tables.call_memos ?? [], { version: 1, request_token: null }),
+  };
+  return [
+    "// このファイルは scripts/build-seed.ts が seed/common/*.csv から生成する。直接編集しない（npm run seed:build）",
+    'import type { Tables } from "../domain/types.ts";',
+    "",
+    `export const fixtures: Tables = ${JSON.stringify(data, null, 2)};`,
+    "",
+  ].join("\n");
 }
 
 // 削除済みの行は、削除した操作を最後の更新として扱う（DB設計 3.2）

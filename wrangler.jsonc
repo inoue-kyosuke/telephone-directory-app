@@ -16,6 +16,15 @@
   // プレビュー URL は Access アプリケーションの対象外になるため無効にする
   "preview_urls": false,
 
+  // 画面の CSS・JS（public/assets/）。npm run build:assets で作る。dev・deploy の前に自動で実行される
+  "assets": {
+    "directory": "./public",
+  },
+  "build": {
+    "command": "npm run build:assets",
+    "watch_dir": "src",
+  },
+
   "observability": {
     "enabled": true,
   },

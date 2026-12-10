@@ -23,7 +23,7 @@ describe("items", () => {
       .first<{ id: number; title: string; created_by: string }>();
     expect(row?.created_by).toBe("tester@example.com");
 
-    const list = await app.request(`${BASE}/`, {}, localEnv);
+    const list = await app.request(`${BASE}/items`, {}, localEnv);
     expect(list.status).toBe(200);
     expect(await list.text()).toContain("テストアイテム");
 
@@ -35,7 +35,7 @@ describe("items", () => {
 
   it("空のタイトルは登録しない", async () => {
     const res = await post("/items", { title: "   " });
-    expect(res.headers.get("Location")).toBe("/?error=title");
+    expect(res.headers.get("Location")).toBe("/items?error=title");
     const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM items").first<number>("n");
     expect(count).toBe(0);
   });
