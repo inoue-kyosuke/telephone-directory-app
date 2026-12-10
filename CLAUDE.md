@@ -46,6 +46,13 @@
 - 競合検知は `version`（取次設定だけは変更前の `status`）で、更新件数0なら競合として扱う
 - `items` テーブル（`migrations/0001`、`src/routes/items.tsx`）はテンプレートのCRUDサンプル。STEP1 の機能を実装したら削除してよい
 
+## データ源（`src/data/`）
+
+- 画面は `src/data/source.ts` の `DataSource` を通してデータを読み書きする。アプリは `src/app.tsx` の `createApp` で組み立てる
+- `src/index.tsx`（`npm run dev`・本番）は D1 版（`src/data/d1.ts`）を使う。D1 版が未実装のメソッドを使う画面はエラーになる
+- 仮データの内容に依存する画面のテスト（`test/screens.test.ts` / `test/search.test.ts`）は仮データ版（`src/data/mock.ts`）で動かす: `createApp(useMockData)`
+- D1 版を足したら、本物のローカル D1 のテスト（`test/d1-*.test.ts`）を書く
+
 ## ドキュメント
 
 - 仕様書: `docs/spec-step1.md`

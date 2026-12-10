@@ -15,9 +15,12 @@ import type {
 } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
+/** 未実装のメソッドのエラーの文言。src/app.tsx はこれを見て「準備中」の画面を出す */
+export const NOT_IMPLEMENTED = "未実装";
+
 /** 未実装のメソッド。DataSource の約束どおり、同期の例外ではなく reject した Promise を返す */
 async function notImplemented(): Promise<never> {
-  throw new Error("未実装");
+  throw new Error(NOT_IMPLEMENTED);
 }
 
 /** 現在時刻を UTC の ISO 8601（秒まで、Z付き）で返す（DB設計 1章 方針7） */

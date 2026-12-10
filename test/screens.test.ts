@@ -2,8 +2,10 @@
 
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import app from "../src/index.tsx";
+import { createApp, useMockData } from "../src/app.tsx";
 
+// 仮データの内容に依存するので、仮データ版（画面モック）のアプリで確かめる
+const app = createApp(useMockData);
 const BASE = "http://localhost:8787";
 const localEnv = (user: string) => ({ ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: user });
 

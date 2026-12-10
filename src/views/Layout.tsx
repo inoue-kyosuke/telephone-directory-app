@@ -14,7 +14,8 @@ type Props = {
   /** 保存・削除の後のお知らせ */
   notice?: string | null;
   /** 画面モックの状態（本実装で消す） */
-  mockScenario?: MockScenario | null;
+  /** 仮データ版（画面モック）を使っているときだけ渡す。D1 版なら null */
+  mock?: { scenario: MockScenario | null } | null;
   children: Child;
 };
 
@@ -24,7 +25,7 @@ const NAV: { key: NavKey; href: string; label: string }[] = [
   { key: "targets", href: "/targets", label: "取次先" },
 ];
 
-export function Layout({ title, header, current, notice = null, mockScenario = null, children }: Props) {
+export function Layout({ title, header, current, notice = null, mock = null, children }: Props) {
   return (
     <>
       {raw("<!DOCTYPE html>")}
@@ -37,7 +38,7 @@ export function Layout({ title, header, current, notice = null, mockScenario = n
           <script src="/assets/htmx.min.js" defer></script>
         </head>
         <body class="min-h-screen bg-base-200 text-base-content">
-          <MockBanner scenario={mockScenario} />
+          {mock && <MockBanner scenario={mock.scenario} />}
           <AppHeader header={header} current={current} />
           <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
             {notice && (
@@ -56,7 +57,7 @@ export function Layout({ title, header, current, notice = null, mockScenario = n
   );
 }
 
-/** 画面モックであることの表示（本実装で消す） */
+/** 画面モック（仮データ版）であることの表示 */
 function MockBanner({ scenario }: { scenario: MockScenario | null }) {
   return (
     <div class="bg-neutral px-4 py-1 text-center text-xs text-neutral-content">

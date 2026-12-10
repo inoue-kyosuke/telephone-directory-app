@@ -2,10 +2,12 @@
 
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { createApp, useMockData } from "../src/app.tsx";
 import { createMockDataSource } from "../src/data/mock.ts";
 import { parseSearchTerm, type SearchTerm } from "../src/domain/search.ts";
-import app from "../src/index.tsx";
 
+// 仮データの内容に依存するので、仮データ版（画面モック）のアプリで確かめる
+const app = createApp(useMockData);
 const BASE = "http://localhost:8787";
 
 function get(path: string, userEmail = "uketsuke@example.test") {
