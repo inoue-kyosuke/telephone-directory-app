@@ -271,6 +271,53 @@ async function createCompany(
   return { ok: true, id: row.id };
 }
 
+/**
+ * 版を確かめて更新する文と、対象がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
+ * 更新件数が0のとき、対象が無い・削除済みなら「対象なし」、有効なら版が違うので「競合」
+ */
+async function updateWithVersion(
+  db: D1Database,
+  table: "companies" | "contacts",
+  id: number,
+  update: D1PreparedStatement,
+): Promise<WriteResult> {
+  const [updated, active] = await db.batch([
+    update,
+    db.prepare(`SELECT 1 AS ok FROM ${table} WHERE id = ?1 AND deleted_at IS NULL`).bind(id),
+  ]);
+  if ((updated?.meta.changes ?? 0) > 0) return { ok: true, id };
+  return { ok: false, reason: (active?.results.length ?? 0) > 0 ? "conflict" : "notfound" };
+}
+
+function updateCompany(
+  db: D1Database,
+  id: number,
+  version: number,
+  input: CompanyInput,
+  user: string,
+): Promise<WriteResult> {
+  const update = db
+    .prepare(
+      `UPDATE companies
+       SET name = ?3, name_kana = ?4, phone = ?5, memo = ?6, name_norm = ?7, kana_norm = ?8,
+           updated_by = ?9, updated_at = ?10, version = version + 1
+       WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+    )
+    .bind(
+      id,
+      version,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      user,
+      nowIso(),
+    );
+  return updateWithVersion(db, "companies", id, update);
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -311,7 +358,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     listCompanyOptions: notImplemented("listCompanyOptions"),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
     createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
-    updateCompany: notImplemented("updateCompany"),
+    updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
     deleteCompany: notImplemented("deleteCompany"),
     getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: notImplemented("findContactDuplicates"),
