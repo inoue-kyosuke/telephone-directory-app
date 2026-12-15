@@ -1,4 +1,4 @@
-// S-01 検索と S-00 共通ヘッダー（画面モック: 仮データ = seed/common の共通ダミーデータ）
+// S-01 検索の仮データ版（画面モック: 仮データ = seed/common の共通ダミーデータ）
 
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -6,13 +6,13 @@ import { createApp } from "../src/app.tsx";
 import { createMockDataSource, mockDataSourceFor } from "../src/data/mock.ts";
 import { parseSearchTerm, type SearchTerm } from "../src/domain/search.ts";
 
-// D1 版で未実装の画面は仮データ版で確かめる
+// 画面モックの状態の切り替え（?_mock=）は仮データ版にしかないので、仮データ版で確かめる
 const app = createApp(mockDataSourceFor);
 
 const BASE = "http://localhost:8787";
 
-function get(path: string, userEmail = "uketsuke@example.test") {
-  return app.request(`${BASE}${path}`, {}, { ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: userEmail });
+function get(path: string) {
+  return app.request(`${BASE}${path}`, {}, { ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: "uketsuke@example.test" });
 }
 
 function term(q: string): SearchTerm {
@@ -72,59 +72,10 @@ describe("仮データでの検索（仕様書 5.5）", () => {
   });
 });
 
-describe("S-01 検索画面", () => {
-  it("初めて開いたときは検索欄だけを出す", async () => {
-    const res = await get("/");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('name="q"');
-    expect(html).not.toContain("社が見つかりました");
-  });
-
-  it("検索結果に取次可否と「優先」を出す", async () => {
-    const html = await (await get("/?q=%E3%81%BF%E3%82%84%E3%82%82%E3%81%A8")).text(); // みやもと
-    expect(html).toContain("宮本 健一");
-    expect(html).toContain("優先");
-    expect(html).toContain("つながない");
-  });
-
-  it("短すぎる検索語は、検索せずにメッセージを出す", async () => {
-    const html = await (await get("/?q=%E3%81%BF")).text(); // み
-    expect(html).toContain("検索語は2文字以上で入力してください");
-  });
-
-  it("該当なしなら、検索語を引き継いだ新規登録への導線を出す", async () => {
-    const html = await (await get("/?q=%E3%81%AA%E3%81%84%E3%81%AA%E3%81%84")).text(); // ないない
-    expect(html).toContain("該当する会社・担当者はありません");
-    expect(html).toContain("/companies/new?q=%E3%81%AA%E3%81%84%E3%81%AA%E3%81%84");
-  });
-
+// 検索画面・共通ヘッダーの表示は D1 版のアプリで確かめる（test/d1-search-screen.test.ts）
+describe("S-01 検索画面（仮データ版のモックの状態）", () => {
   it("?_mock=empty で0件の状態を表示できる", async () => {
     const html = await (await get("/?q=%E3%81%BF%E3%82%89%E3%81%84&_mock=empty")).text(); // みらい
     expect(html).toContain("該当する会社・担当者はありません");
-  });
-
-  it("名前に含まれる HTML タグ風の文字列は、そのまま文字として表示する", async () => {
-    const html = await (await get("/?q=%E3%81%99%E3%81%8F%E3%82%8A%E3%81%B7%E3%81%A8")).text(); // すくりぷと
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;株式会社");
-    expect(html).not.toContain("<script>alert(1)</script>");
-  });
-});
-
-describe("S-00 共通ヘッダー", () => {
-  it("取次先に対応するユーザーには、自分宛ての未対処の件数を出す", async () => {
-    const html = await (await get("/", "KIKUCHI@example.test")).text();
-    expect(html).toContain("自分宛ての未対処");
-    expect(html).toContain("/memos?addressee=2&amp;handled=unhandled");
-  });
-
-  it("取次先に対応しないユーザーには件数を出さない", async () => {
-    const html = await (await get("/", "uketsuke@example.test")).text();
-    expect(html).not.toContain("自分宛ての未対処");
-  });
-
-  it("削除済みの取次先のメールアドレスでは件数を出さない", async () => {
-    const html = await (await get("/", "sano@example.test")).text();
-    expect(html).not.toContain("自分宛ての未対処");
   });
 });
