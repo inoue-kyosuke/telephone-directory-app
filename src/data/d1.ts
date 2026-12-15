@@ -482,6 +482,21 @@ function updateCompany(
 const softDeleteSet = (now: string, user: string) =>
   `deleted_at = ${now}, updated_at = ${now}, updated_by = ${user}, version = version + 1`;
 
+/** 1行の論理削除（仕様書 5.3、DB設計 3.2）。版を確かめて削除し、更新0件なら有効かどうかで「競合」か「対象なし」を返す */
+function softDelete(
+  db: D1Database,
+  table: "contacts" | "call_memos" | "transfer_targets",
+  id: number,
+  version: number,
+  user: string,
+): Promise<WriteResult> {
+  const update = db
+    .prepare(`UPDATE ${table} SET ${softDeleteSet("?3", "?4")} WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`)
+    .bind(id, version, nowIso(), user);
+  const activeCheck = db.prepare(`SELECT 1 AS ok FROM ${table} WHERE id = ?1 AND deleted_at IS NULL`).bind(id);
+  return updateWithVersion(db, id, update, activeCheck);
+}
+
 /**
  * 会社の削除（仕様書 5.3、DB設計 6.3）。会社を版を確かめて論理削除し、会社を削除できたときだけ（changes() = 1）
  * 所属する有効な担当者を同じ削除日時で連動削除する。1回の batch（1トランザクション）で行い、取次設定の行は消さない
@@ -1021,7 +1036,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     findContactDuplicates: (input, excludeId) => findContactDuplicates(db, input, excludeId),
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
-    deleteContact: notImplemented("deleteContact"),
+    deleteContact: (id, version, user) => softDelete(db, "contacts", id, version, user),
     countPreferenceImpact: (companyId, targetId) => countPreferenceImpact(db, companyId, targetId),
     changeTransferSettings: (owner, changes, user) => changeTransferSettings(db, owner, changes, user),
     listTargets: notImplemented("listTargets"),
