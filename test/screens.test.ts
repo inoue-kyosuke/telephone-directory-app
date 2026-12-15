@@ -63,13 +63,7 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 
 // S-07 削除の確認（AC-DEL-01・10・13〜15）は D1 版のアプリで確かめる（test/d1-delete-confirm.test.ts）
 
-describe("S-08 取次先一覧", () => {
-  it("有効な取次先だけを出す", async () => {
-    const html = await (await get("/targets")).text();
-    for (const name of ["社長", "菊地", "益岡", "木村"]) expect(html).toContain(name);
-    expect(html).not.toContain("佐野");
-  });
-});
+// S-08 取次先一覧（AC-UI-07）は D1 版のアプリで確かめる（test/d1-targets-list.test.ts）
 
 describe("モックの状態の切り替え", () => {
   it("?_mock=notfound で「対象が見つかりません」になり、Cookie に残る", async () => {
