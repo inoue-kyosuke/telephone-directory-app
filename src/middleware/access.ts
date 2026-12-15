@@ -82,10 +82,9 @@ export function accessAuth(options: AccessOptions = {}): MiddlewareHandler<AppEn
         audience,
         algorithms: ["RS256"],
       });
-      // サービストークンなど、メールアドレスを持たないトークンは受け付けない
-      // （仕様書 5.1 の「案」では 401。AC-AUTH-10 を扱う Issue で決めるまで 403 のまま）
+      // サービストークンなど、メールアドレスを持たないトークンは更新者を決められないので 401（仕様書 5.1、AC-AUTH-10）
       if (typeof payload.email !== "string" || payload.email === "") {
-        return c.text("Forbidden", 403);
+        return unauthorized(c);
       }
       c.set("userEmail", payload.email);
     } catch (err) {
