@@ -2,7 +2,16 @@
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
-import type { Company, Contact, SearchCompany, SearchResultPage, TransferRow } from "../domain/types.ts";
+import type {
+  Company,
+  CompanyDetail,
+  Contact,
+  ContactDetail,
+  SearchCompany,
+  SearchResultPage,
+  SettingUpdate,
+  TransferRow,
+} from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
 /** LIKE の % _ \ を文字として扱うためのエスケープ（ESCAPE '\' と組で使う） */
@@ -138,6 +147,59 @@ export async function readTransferRows(db: D1Database, owners: TransferOwner[]):
   return grouped;
 }
 
+/** 取次設定の行の最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
+const settingUpdatesSql = (table: "company_transfer_settings" | "contact_transfer_settings", column: string) => `
+  SELECT s.target_id, s.updated_by, s.updated_at
+  FROM ${table} s
+  JOIN transfer_targets t ON t.id = s.target_id AND t.deleted_at IS NULL
+  WHERE s.${column} = ?1
+  ORDER BY t.sort_order, t.id`;
+
+async function getCompanyDetail(db: D1Database, id: number): Promise<CompanyDetail | null> {
+  const [company, updates, contacts] = await db.batch([
+    db.prepare("SELECT * FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db.prepare(settingUpdatesSql("company_transfer_settings", "company_id")).bind(id),
+    db.prepare("SELECT * FROM contacts WHERE company_id = ?1 AND deleted_at IS NULL ORDER BY kana_norm, id").bind(id),
+  ]);
+  const row = company?.results[0] as Company | undefined;
+  if (!row) return null;
+  const members = (contacts?.results ?? []) as Contact[];
+
+  const [transfer = [], ...memberTransfer] = await readTransferRows(db, [
+    { companyId: id, contactId: null },
+    ...members.map((ct) => ({ companyId: id, contactId: ct.id })),
+  ]);
+  return {
+    company: row,
+    transfer,
+    settingUpdates: (updates?.results ?? []) as SettingUpdate[],
+    contacts: members.map((contact, i) => ({ contact, transfer: memberTransfer[i] ?? [] })),
+  };
+}
+
+async function getContactDetail(db: D1Database, id: number): Promise<ContactDetail | null> {
+  const [contact, company, updates] = await db.batch([
+    db.prepare("SELECT * FROM contacts WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db
+      .prepare(
+        "SELECT * FROM companies WHERE id = (SELECT company_id FROM contacts WHERE id = ?1) AND deleted_at IS NULL",
+      )
+      .bind(id),
+    db.prepare(settingUpdatesSql("contact_transfer_settings", "contact_id")).bind(id),
+  ]);
+  const contactRow = contact?.results[0] as Contact | undefined;
+  const companyRow = company?.results[0] as Company | undefined;
+  if (!contactRow || !companyRow) return null;
+
+  const [transfer = []] = await readTransferRows(db, [{ companyId: companyRow.id, contactId: id }]);
+  return {
+    contact: contactRow,
+    company: companyRow,
+    transfer,
+    settingUpdates: (updates?.results ?? []) as SettingUpdate[],
+  };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -174,13 +236,13 @@ export function createD1DataSource(db: D1Database): DataSource {
       };
     },
     searchParties: (term, page) => searchParties(db, term, page),
-    getCompanyDetail: notImplemented("getCompanyDetail"),
+    getCompanyDetail: (id) => getCompanyDetail(db, id),
     listCompanyOptions: notImplemented("listCompanyOptions"),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
     createCompany: notImplemented("createCompany"),
     updateCompany: notImplemented("updateCompany"),
     deleteCompany: notImplemented("deleteCompany"),
-    getContactDetail: notImplemented("getContactDetail"),
+    getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: notImplemented("findContactDuplicates"),
     createContact: notImplemented("createContact"),
     updateContact: notImplemented("updateContact"),
