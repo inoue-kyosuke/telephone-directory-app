@@ -1,6 +1,6 @@
 // 入力チェック（仕様書 5.2・5.6.1・6.3、受け入れ条件 9.2・9.3・9.6）
 // フォームの値を調べ、保存する値（DB の列と同じ形）か、項目ごとのエラーを返す。
-// DB を使わない処理なので、仮データでも本実装でもこのまま使う。
+// DB を使わない処理（D1 に保存する前に使う）。
 
 import { parseJstInput } from "./format.ts";
 import type { Purpose, SettingState } from "./types.ts";

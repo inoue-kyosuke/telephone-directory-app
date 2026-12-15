@@ -22,7 +22,7 @@
 | テストだけ | `npm test` |
 | ローカルD1にマイグレーション適用 | `npm run db:migrate:local` |
 | ローカルD1にダミーデータ投入 | `npm run db:seed:local`（業務データを消してから共通ダミーデータを入れ直す） |
-| 共通ダミーデータの再生成 | `npm run seed:csv`（CSV）→ `npm run seed:build`（`seed/seed.sql` と画面モック用の `src/data/fixtures.generated.ts`） |
+| 共通ダミーデータの再生成 | `npm run seed:csv`（CSV）→ `npm run seed:build`（`seed/seed.sql` とテスト用の `test/fixtures.generated.ts`） |
 | 画面の CSS・JS を作る | `npm run build:assets`（`public/assets/`。`npm run dev`・デプロイの前に自動で実行される） |
 | 開発サーバー | `npm run dev`（http://localhost:8787） |
 | ロードマップの親 Issue を順に自動で進める | `npm run loop:roadmap -- <ロードマップ Issue の番号>`（人がターミナルで起動する。`--dry-run` で状態の表示だけ。`docs/agents/loop.md`） |

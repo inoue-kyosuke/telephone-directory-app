@@ -1,8 +1,8 @@
 // src/index.tsx のアプリ: 画面のデータ源は D1 版（仕様書 2.3）
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { fixtures } from "../src/data/fixtures.generated.ts";
 import app from "../src/index.tsx";
+import { fixtures } from "./fixtures.generated.ts";
 import { seedCommonData } from "./seed.ts";
 
 const BASE = "http://localhost:8787";
@@ -21,8 +21,6 @@ describe("src/index.tsx のアプリ", () => {
     const html = await res.text();
     expect(html).toContain('href="/memos?addressee=2&amp;handled=unhandled"');
     expect(html).toContain(`<span class="text-xl font-bold leading-none">${expected}</span>`);
-    // 仮データ版ではないので、画面モックの帯は出さない
-    expect(html).not.toContain("画面モック");
   });
 
   it("D1 の内容が変われば件数も変わる", async () => {

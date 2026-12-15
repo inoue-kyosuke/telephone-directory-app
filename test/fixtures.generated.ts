@@ -1,5 +1,5 @@
 // このファイルは scripts/build-seed.ts が seed/common/*.csv から生成する。直接編集しない（npm run seed:build）
-import type { Tables } from "../domain/types.ts";
+import type { Tables } from "../src/domain/types.ts";
 
 export const fixtures: Tables = {
   "transfer_targets": [

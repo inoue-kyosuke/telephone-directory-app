@@ -2,9 +2,9 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { readTransferRows } from "../src/data/d1.ts";
-import { fixtures } from "../src/data/fixtures.generated.ts";
 import { preferredSide } from "../src/domain/transfer.ts";
 import type { SettingState } from "../src/domain/types.ts";
+import { fixtures } from "./fixtures.generated.ts";
 import { seedCommonData } from "./seed.ts";
 
 beforeEach(() => seedCommonData());
