@@ -10,8 +10,8 @@
 1. 議事録を読み、決定事項を抜き出す
 2. 仕様書・DB設計を直す PR を作る                    → 人が確認して main にマージ
 3. 仕様書全体を親 Issue の単位に分けたロードマップ Issue を作る → 人が確認する
-4. ロードマップの次の親 Issue を1つ作る              → 人が確認して ready-for-agent を付ける（任せるなら auto-merge も）
-（ここから loop.md。子 Issue は Claude が作る。4 は親 Issue ごとに繰り返す）
+4. ロードマップの親 Issue を全部作る                → 人が確認して ready-for-agent を付ける（任せるなら auto-merge も）
+（ここから loop.md。子 Issue は Claude が作る）
 ```
 
 親 Issue 1つで済む小さなまとまりなら、3 を飛ばして 4 だけ行ってよい（`Base: main` にする）。
@@ -49,14 +49,14 @@
    - **未決事項**: 案・保留
 3. **報告する**: ロードマップ Issue の URL と、迷った点を伝えて終える
 
-ロードマップ Issue は `gh issue create --title "…" --label needs-triage --body-file <ファイル>` で作る。親 Issue はまだ作らない。
+ロードマップ Issue は `gh issue create --title "…" --label needs-triage --body-file <ファイル>` で作る。続けて手順4で親 Issue を全部作る。
 
 - **親 Issue 1つは、子 Issue 10件以内で終わる大きさにする。** 前の親 Issue が `step1` に入ってから次に着手できるように、依存の少ない順に並べる
 - データ源や共通部品のように、後ろの親 Issue が頼るものは前に置く
 
 ## 4. 親 Issue を作る
 
-仕様書の PR が main にマージされてから行う。ロードマップがあるときは、**ロードマップの次の親 Issue を1つだけ作る**（前の親 Issue を実装して分かったことを次に活かすため、まとめて作らない）。人が確認するのはこの親 Issue だけなので、**何を作るかを親 Issue に全部書く**。子 Issue の本文は人が見ない前提で書く。
+仕様書の PR が main にマージされてから行う。ロードマップがあるときは、**ロードマップの親 Issue を予定の順に全部作る**（前の親 Issue の番号を、後ろの親 Issue の `Blocked by` に書けるようにするため、順番どおりに作る）。人が確認するのはこの親 Issue だけなので、**何を作るかを親 Issue に全部書く**。子 Issue の本文は人が見ない前提で書く。
 
 1. **重なりを確かめる**: `gh issue list --state open --search "<キーワード>"` で、同じ内容の Issue が無いか見る
 2. **親 Issue を作る**: テンプレートは `.github/ISSUE_TEMPLATE/epic.md`。次を書く

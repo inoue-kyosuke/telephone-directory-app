@@ -7,12 +7,12 @@ Claude Code が Issue を1件ずつ片付けるときの手順。親 Issue の�
 ```
 1. Claude が議事録を読み、仕様書・DB設計を直す PR を作る     → 人が確認して main にマージ           （issue-writing.md）
 2. Claude がロードマップ Issue を作る（needs-triage）        → 人が確認する                         （issue-writing.md）
-3. Claude がロードマップの次の親 Issue を作る（needs-triage）→ 人が確認して ready-for-agent を付ける  （issue-writing.md）
+3. Claude がロードマップの親 Issue を全部作る（needs-triage）→ 人が確認して ready-for-agent を付ける  （issue-writing.md）
                                                                任せてよければ auto-merge も付ける
 4. 人が「親 Issue #N を進めて」と頼む
 5. Claude が子 Issue を作り、子 Issue ごとに ブランチ → PR → CI が通ったら親ブランチへマージ を繰り返す
 6. Claude が親ブランチ → step1 の PR を作る                  → 人が確認してマージ（auto-merge なら CI が通ったら Claude がマージ）
-7. 3〜6 をロードマップの親 Issue の数だけ繰り返す
+7. 4〜6 をロードマップの親 Issue の数だけ、順番に繰り返す
 8. Claude が step1 → main の PR を作る                       → 人が確認して main にマージ
 ```
 
@@ -121,6 +121,7 @@ main
 - CI が通る前に親ブランチへマージすること
 - テストを消す・`skip` する・期待値を実装に合わせて書き換えて check を通すこと
 - 1つの PR に複数の Issue を混ぜること
+- 承認済みの親 Issue の本文を書き換えること（チェックリストと番号・PR の書き込みは除く）。前の親 Issue の実装で、後ろの親 Issue を直した方がよいと分かったら、親ブランチの PR の本文と後ろの親 Issue へのコメントで人に知らせる
 - 頼まれていない Issue を作ること（Claude が作る Issue は、`issue-writing.md` のロードマップ Issue・親 Issue と、承認された親 Issue の子 Issue だけ）
 - 親 Issue の AC の対応表に無い要件を、子 Issue に足すこと
 
