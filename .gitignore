@@ -21,3 +21,6 @@ Logs/
 
 # Claude Code の Stop hook が使う状態ファイル
 .claude/.check-state.json
+# 開発ループの作業用ファイル（Issue 本文の下書き）と、scripts/run-roadmap.ts のログ
+.claude/tmp/
+.claude/loop-logs/

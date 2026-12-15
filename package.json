@@ -14,6 +14,7 @@
     "db:seed:local": "wrangler d1 execute DB --local --file=./seed/seed.sql",
     "seed:csv": "node scripts/generate-dummy-csv.ts",
     "seed:build": "node scripts/build-seed.ts",
+    "loop:roadmap": "node scripts/run-roadmap.ts",
     "deploy": "node scripts/deploy.ts",
     "destroy": "node scripts/destroy.ts",
     "test": "vitest run",

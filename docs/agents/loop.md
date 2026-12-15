@@ -9,7 +9,7 @@ Claude Code が Issue を1件ずつ片付けるときの手順。親 Issue の�
 2. Claude がロードマップ Issue を作る（needs-triage）        → 人が確認する                         （issue-writing.md）
 3. Claude がロードマップの親 Issue を全部作る（needs-triage）→ 人が確認して ready-for-agent を付ける  （issue-writing.md）
                                                                任せてよければ auto-merge も付ける
-4. 人が「親 Issue #N を進めて」と頼む
+4. 人が「親 Issue #N を進めて」と頼む（または `npm run loop:roadmap -- <ロードマップの番号>` で、着手できる親 Issue を順に自動で進める）
 5. Claude が子 Issue を作り、子 Issue ごとに ブランチ → PR → CI が通ったら親ブランチへマージ を繰り返す
 6. Claude が親ブランチ → step1 の PR を作る                  → 人が確認してマージ（auto-merge なら CI が通ったら Claude がマージ）
 7. 4〜6 をロードマップの親 Issue の数だけ、順番に繰り返す
@@ -87,6 +87,33 @@ main
 7. **マージする（`auto-merge` のときだけ）**: 親 Issue に `auto-merge` が付いていて、`Base:` が `main` でなければ、`gh pr checks <PR番号> --watch` で CI を待ち、通ったら `gh pr merge <PR番号> --merge` でマージする（子 PR ごとのコミットを残すため squash しない）。それ以外は人に任せる
 8. **ロードマップを更新する**: `Roadmap:` があれば、ロードマップ Issue の親 Issue の一覧のその行に、PR の番号と状態（人の確認待ち / マージ済み）を書き込む
 
+## ロードマップをまとめて進める（scripts/run-roadmap.ts）
+
+人が devcontainer のターミナルで起動する。Claude のセッションの中からは起動しない（`.claude/settings.json` で止めている）。
+
+```sh
+npm run loop:roadmap -- <ロードマップ Issue の番号> --dry-run   # 親 Issue ごとの状態を表示するだけ
+npm run loop:roadmap -- <ロードマップ Issue の番号>             # 着手できる親 Issue を1件ずつ進める
+```
+
+- ロードマップの「親 Issue の予定」の表の順に、親 Issue の状態（完了・人のマージ待ち・人の回答待ち・未承認・待ち・着手できる）を判定する（`scripts/roadmap.ts`）
+- 「着手できる」親 Issue を1件選び、新しいセッション（`claude -p --permission-mode acceptEdits`）で「親 Issue を進めるとき」を回す。親 Issue ごとに会話がまっさらになる
+- 終わったら判定し直して、次の親 Issue に進む。着手できる親 Issue が無くなったら、状態を表示して終わる。人がマージしたり Issue に答えたりしたら、もう一度起動すれば続きから進む
+- 次のときは止まる: 作業ツリーに未コミットの変更がある、セッションが失敗した、進めたはずの親 Issue がまだ「着手できる」のまま
+- セッションの出力は `.claude/loop-logs/` にも残る
+
+同じ `/app` で、ほかの Claude Code のセッションを同時に動かさない（Stop hook がほかのセッションの作業までチェックしてしまうため）。
+
+## 人が見ていない実行のとき
+
+`scripts/run-roadmap.ts` から起動されたとき（`claude -p`）は、その場で人に質問できない。次を守る。
+
+- **止まるときは Issue に書く**: 「止まって人に聞くとき」に当たったら、親 Issue（子 Issue で止まったときは子 Issue にも）にコメントし、親 Issue のラベルを `ready-for-agent` から `needs-info` に変えて終える。スクリプトはこのラベルを見て、その親 Issue を「人の回答待ち」として飛ばす
+- **許可されていないコマンドは失敗する**: 確認の画面は出ない。読むだけなら Read・Grep・Glob ツールを使い、`cat`・`ls`・`grep` などのシェルのコマンドに頼らない。どうしても許可されていないコマンドが要るときは、止まって、何のコマンドが要るかを親 Issue にコメントする
+- **作業用のファイルは `.claude/tmp/` に置く**: Issue・PR の本文の下書きなど（git の対象外）
+- **作業ツリーをきれいにして終える**: 未コミットの変更を残さない。残っているとスクリプトが止まる
+- **最後に1行で結果を書く**: 「親ブランチの PR #M を作った（人のマージ待ち / マージ済み）」「#N で止まった（理由）」など
+
 ## まとめ用ブランチ（step1）を main に入れるとき
 
 ロードマップの親 Issue が全部 `step1` にマージ済みになり、人に頼まれたら、`step1` → `main` の PR を作る。
@@ -122,6 +149,7 @@ main
 - テストを消す・`skip` する・期待値を実装に合わせて書き換えて check を通すこと
 - 1つの PR に複数の Issue を混ぜること
 - 承認済みの親 Issue の本文を書き換えること（チェックリストと番号・PR の書き込みは除く）。前の親 Issue の実装で、後ろの親 Issue を直した方がよいと分かったら、親ブランチの PR の本文と後ろの親 Issue へのコメントで人に知らせる
+- Claude のセッションの中から `npm run loop:roadmap` や `claude` を起動すること
 - 頼まれていない Issue を作ること（Claude が作る Issue は、`issue-writing.md` のロードマップ Issue・親 Issue と、承認された親 Issue の子 Issue だけ）
 - 親 Issue の AC の対応表に無い要件を、子 Issue に足すこと
 
