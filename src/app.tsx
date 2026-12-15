@@ -25,10 +25,16 @@ export type AppOptions = {
   access?: AccessOptions;
 };
 
+/** ログの1行から、URL のクエリ文字列（? から空白まで）を除く */
+export function withoutQuery(message: string): string {
+  return message.replace(/\?\S*/g, "");
+}
+
 export function createApp(makeDataSource: MakeDataSource, options: AppOptions = {}) {
   const app = new Hono<AppEnv>();
 
-  app.use(logger());
+  // リクエストのログは、クエリ文字列（検索語・電話番号など）を除いて出す（仕様書 7.1、AC-NFR-03）
+  app.use(logger((message, ...rest) => console.log(withoutQuery(message), ...rest)));
   app.use(secureHeaders());
   // すべてのルートで Access の JWT を検証する
   app.use(accessAuth(options.access));

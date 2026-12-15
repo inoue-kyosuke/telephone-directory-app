@@ -324,3 +324,44 @@ describe("DP-01〜DP-22 のそれぞれに該当するデータがある（AC-DA
     expect(deleted.some((t) => memos.some((m) => m.addressee_id === t.id))).toBe(true);
   });
 });
+
+describe("件数の目安（AC-DATA-01）", () => {
+  it("会社20件以上、担当者40件以上、取次メモ30件以上", () => {
+    expect(activeCompanies.length).toBeGreaterThanOrEqual(20);
+    expect(activeContacts.length).toBeGreaterThanOrEqual(40);
+    expect(activeMemos.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it("削除済みの会社2件以上・担当者3件以上・取次メモ2件以上", () => {
+    expect(companies.filter((r) => !active(r)).length).toBeGreaterThanOrEqual(2);
+    expect(contacts.filter((r) => !active(r)).length).toBeGreaterThanOrEqual(3);
+    expect(memos.filter((r) => !active(r)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("取次先4名（社長・菊地・益岡・木村）が有効な取次先として存在する", () => {
+    const names = targets.filter(active).map((t) => t.display_name);
+    expect(names).toEqual(expect.arrayContaining(["社長", "菊地", "益岡", "木村"]));
+  });
+});
+
+describe("電話番号・メールアドレスの形式（AC-DATA-03）", () => {
+  const allFiles = Object.keys(CSV).filter((f) => f.endsWith(".csv"));
+  const cells = allFiles.flatMap((f) => read(f).flatMap((r) => Object.values(r))).filter(isText);
+
+  it("電話番号はすべて実在しない連番の形式（0 と1桁の後に 0 が4つ以上続き、末尾が4桁以内の番号）", () => {
+    const phones = [
+      ...companies.map((r) => r.phone),
+      ...contacts.map((r) => r.phone),
+      ...memos.map((r) => r.caller_phone),
+    ].filter(isText);
+    expect(phones.length).toBeGreaterThan(0);
+    const notSequential = phones.filter((p) => !/^0[1-9]0{4,}\d{1,4}$/.test(p) || !/^\d{10,11}$/.test(p));
+    expect(notSequential).toEqual([]);
+  });
+
+  it("メールアドレスはすべて @example.test", () => {
+    const emails = cells.flatMap((v) => v.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g) ?? []);
+    expect(emails.length).toBeGreaterThan(0);
+    expect(emails.filter((e) => !e.toLowerCase().endsWith("@example.test"))).toEqual([]);
+  });
+});
