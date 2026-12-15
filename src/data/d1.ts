@@ -468,6 +468,22 @@ function updateCompany(
   return updateWithVersion(db, id, update, activeCheck);
 }
 
+/**
+ * 会社設定を変えたとき「優先」の対象が変わる担当者の人数（仕様書 5.4.2）。
+ * 会社の有効な担当者のうち、その取次先の担当者設定が未設定（行が無い）の人数
+ */
+async function countPreferenceImpact(db: D1Database, companyId: number, targetId: number): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM contacts ct
+       WHERE ct.company_id = ?1 AND ct.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM contact_transfer_settings s WHERE s.contact_id = ct.id AND s.target_id = ?2)`,
+    )
+    .bind(companyId, targetId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 /** 取次設定の対象ごとのテーブル・カラムと、対象が有効か（担当者は所属会社も有効か）の条件。?1 = 対象の ID */
 const SETTING_OWNERS = {
   company: {
@@ -599,7 +615,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
     deleteContact: notImplemented("deleteContact"),
-    countPreferenceImpact: notImplemented("countPreferenceImpact"),
+    countPreferenceImpact: (companyId, targetId) => countPreferenceImpact(db, companyId, targetId),
     changeTransferSettings: (owner, changes, user) => changeTransferSettings(db, owner, changes, user),
     listTargets: notImplemented("listTargets"),
     getTarget: notImplemented("getTarget"),
