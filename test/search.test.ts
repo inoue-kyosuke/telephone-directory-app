@@ -2,9 +2,12 @@
 
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { createMockDataSource } from "../src/data/mock.ts";
+import { createApp } from "../src/app.tsx";
+import { createMockDataSource, mockDataSourceFor } from "../src/data/mock.ts";
 import { parseSearchTerm, type SearchTerm } from "../src/domain/search.ts";
-import app from "../src/index.tsx";
+
+// D1 版で未実装の画面は仮データ版で確かめる
+const app = createApp(mockDataSourceFor);
 
 const BASE = "http://localhost:8787";
 

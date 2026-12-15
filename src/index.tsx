@@ -1,5 +1,6 @@
 import { createApp } from "./app.tsx";
-import { mockDataSourceFor } from "./data/mock.ts";
+import { createD1DataSource } from "./data/d1.ts";
 
-// 画面モックの間は仮データを使う。D1 版への切り替えは src/data/d1.ts の実装が進んでから行う
-export default createApp(mockDataSourceFor);
+// 画面のデータ源は D1 版。まだ実装していないメソッドを使う画面はエラーになる（src/data/d1.ts）
+// 仮データ版（src/data/mock.ts の mockDataSourceFor）はテストで使う
+export default createApp((c) => createD1DataSource(c.env.DB));
