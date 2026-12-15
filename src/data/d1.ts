@@ -1,5 +1,4 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
-// まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput, MemoInput, SettingChange } from "../domain/forms.ts";
@@ -24,7 +23,9 @@ import type {
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
+  TargetSummary,
   TransferRow,
+  TransferTarget,
   WriteResult,
 } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
@@ -990,17 +991,25 @@ function updateMemo(db: D1Database, id: number, version: number, input: MemoInpu
   return updateWithVersion(db, id, update, activeCheck);
 }
 
-export class NotImplementedError extends Error {
-  constructor(method: string) {
-    super(`D1 版のデータ源の ${method} は未実装です`);
-    this.name = "NotImplementedError";
-  }
-}
+// ---------------------------------------------------------------- 取次先
 
-function notImplemented(method: keyof DataSource) {
-  return async (): Promise<never> => {
-    throw new NotImplementedError(method);
-  };
+/**
+ * 有効な取次先を表示順に、宛先になっている有効で未対処の取次メモの件数と一緒に読む（仕様書 5.3・5.8.2）。
+ * ?1 が NULL なら全件、そうでなければその取次先だけ
+ */
+async function readTargets(db: D1Database, id: number | null): Promise<TargetSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.*,
+         (SELECT COUNT(*) FROM call_memos m
+          WHERE m.addressee_id = t.id AND m.deleted_at IS NULL AND m.handled_at IS NULL) AS unhandled_count
+       FROM transfer_targets t
+       WHERE t.deleted_at IS NULL AND (?1 IS NULL OR t.id = ?1)
+       ORDER BY t.sort_order, t.id`,
+    )
+    .bind(id)
+    .all<TransferTarget & { unhandled_count: number }>();
+  return results.map(({ unhandled_count, ...target }) => ({ target, unhandledCount: unhandled_count }));
 }
 
 export function createD1DataSource(db: D1Database): DataSource {
@@ -1039,9 +1048,10 @@ export function createD1DataSource(db: D1Database): DataSource {
     deleteContact: (id, version, user) => softDelete(db, "contacts", id, version, user),
     countPreferenceImpact: (companyId, targetId) => countPreferenceImpact(db, companyId, targetId),
     changeTransferSettings: (owner, changes, user) => changeTransferSettings(db, owner, changes, user),
-    listTargets: notImplemented("listTargets"),
-    getTarget: notImplemented("getTarget"),
-    deleteTarget: notImplemented("deleteTarget"),
+    listTargets: () => readTargets(db, null),
+    getTarget: async (id) => (await readTargets(db, id))[0] ?? null,
+    // 取次メモの宛先・取次設定の行は変えない（読むときに取次先の deleted_at で除く。DB設計 3.2・4.3）
+    deleteTarget: (id, version, user) => softDelete(db, "transfer_targets", id, version, user),
     listMemos: (filter, page) => listMemos(db, filter, page),
     listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
     getMemo: (id) => getMemo(db, id),
