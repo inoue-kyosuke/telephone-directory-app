@@ -11,7 +11,6 @@ import type { DataSource } from "./data/source.ts";
 import { type AccessOptions, accessAuth } from "./middleware/access.ts";
 import { companies } from "./routes/companies.tsx";
 import { contacts } from "./routes/contacts.tsx";
-import { items } from "./routes/items.tsx";
 import { memos } from "./routes/memos.tsx";
 import { search } from "./routes/search.tsx";
 import { targets } from "./routes/targets.tsx";
@@ -51,7 +50,6 @@ export function createApp(makeDataSource: MakeDataSource, options: AppOptions = 
   app.route("/", contacts);
   app.route("/", memos);
   app.route("/", targets);
-  app.route("/", items);
 
   return app;
 }

@@ -45,7 +45,7 @@
 - 論理削除は `deleted_at`。検索・一覧・件数には必ず `deleted_at IS NULL` を付ける
 - 作成者・更新者・対処者は JWT のメールアドレスを使う。クライアントから送られた値は使わない
 - 競合検知は `version`（取次設定だけは変更前の `status`）で、更新件数0なら競合として扱う
-- `items` テーブル（`migrations/0001`、`src/routes/items.tsx`）はテンプレートのCRUDサンプル。STEP1 の機能を実装したら削除してよい
+- テンプレートの CRUD サンプル（`items` テーブル）は `migrations/0003` で削除済み（`migrations/0001` は適用済みなので残してある）
 
 ## ドキュメント
 
