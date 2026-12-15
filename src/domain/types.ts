@@ -141,8 +141,14 @@ export type SearchResultPage = {
   totalPages: number;
 };
 
-/** 取次設定の行の最終更新（行がある＝つなぐ・つながないの取次先だけ。未設定に戻すと行ごと消える） */
-export type SettingUpdate = { target_id: number; updated_by: string; updated_at: string };
+/** 取次設定の行の作成・最終更新（行がある＝つなぐ・つながないの取次先だけ。未設定に戻すと行ごと消える） */
+export type SettingUpdate = {
+  target_id: number;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+};
 
 /** S-02 会社詳細 */
 export type CompanyDetail = {
