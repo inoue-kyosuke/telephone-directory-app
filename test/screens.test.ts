@@ -59,13 +59,8 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 
 // S-06 取次メモの登録/編集は D1 版のアプリで確かめる（test/d1-memo-*.test.ts）。
 // 「方針」「案」の AC は #39 で D1 版に移すまでここで確かめる
+// 相手の候補（AC-MEMO-09）は test/d1-memo-link.test.ts
 describe("S-06 取次メモの登録/編集", () => {
-  it("電話番号が複数の担当者に一致したら、すべて候補に出す（AC-MEMO-09）", async () => {
-    const html = await (await get("/memos/candidates?caller_phone=090-0000-0032", { htmx: true })).text();
-    expect(html).toContain("森 正樹");
-    expect(html).toContain("池田 理恵");
-  });
-
   it("削除済みの取次先が宛先のメモは、その宛先も選択肢に残す（AC-MEMO-37）", async () => {
     const list = await (await get("/memos?addressee=5&handled=all")).text();
     const id = list.match(/id="memo-(\d+)"/)?.[1];
