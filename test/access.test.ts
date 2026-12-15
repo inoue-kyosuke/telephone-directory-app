@@ -109,10 +109,9 @@ describe("accessAuth", () => {
     await expectUnauthorized(res);
   });
 
-  // AC-AUTH-10（「案」: 401）は #40 で扱う。それまでは今の 403 のまま
-  it("メールアドレスを含まない JWT（サービストークン等）は 403", async () => {
-    const res = await request(configured, await sign({ common_name: "service-token" }));
-    expect(res.status).toBe(403);
+  it("メールアドレスを含まない JWT（サービストークン等）は 401（AC-AUTH-10）", async () => {
+    await expectUnauthorized(await request(configured, await sign({ common_name: "service-token" })));
+    await expectUnauthorized(await request(configured, await sign({ email: "" })));
   });
 
   it("ヘッダーなしは 401 で、本文はアプリの応答を含まない（AC-AUTH-02）", async () => {

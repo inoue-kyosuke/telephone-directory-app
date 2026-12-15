@@ -1,7 +1,7 @@
 // テストごとのローカル D1 に共通ダミーデータを入れる仕組み（仕様書 8.1）
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { fixtures } from "../src/data/fixtures.generated.ts";
+import { fixtures } from "./fixtures.generated.ts";
 import { seedCommonData } from "./seed.ts";
 
 // fixtures.generated.ts は seed.sql と同じ CSV の行から作られる

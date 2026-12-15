@@ -1,6 +1,6 @@
-// アプリ本体: データ源（仮データ版・D1 版）を外から渡して作る
-// - src/index.tsx は本番・ローカルで使うデータ源を渡す
-// - テストは仮データ版も D1 版も渡せる
+// アプリ本体: データ源を外から渡して作る
+// - src/index.tsx は本番・ローカルで使う D1 版のデータ源を渡す
+// - テストは D1 版の一部を差し替えたデータ源も渡せる
 
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -11,7 +11,6 @@ import type { DataSource } from "./data/source.ts";
 import { type AccessOptions, accessAuth } from "./middleware/access.ts";
 import { companies } from "./routes/companies.tsx";
 import { contacts } from "./routes/contacts.tsx";
-import { items } from "./routes/items.tsx";
 import { memos } from "./routes/memos.tsx";
 import { search } from "./routes/search.tsx";
 import { targets } from "./routes/targets.tsx";
@@ -25,10 +24,16 @@ export type AppOptions = {
   access?: AccessOptions;
 };
 
+/** ログの1行から、URL のクエリ文字列（? から空白まで）を除く */
+export function withoutQuery(message: string): string {
+  return message.replace(/\?\S*/g, "");
+}
+
 export function createApp(makeDataSource: MakeDataSource, options: AppOptions = {}) {
   const app = new Hono<AppEnv>();
 
-  app.use(logger());
+  // リクエストのログは、クエリ文字列（検索語・電話番号など）を除いて出す（仕様書 7.1、AC-NFR-03）
+  app.use(logger((message, ...rest) => console.log(withoutQuery(message), ...rest)));
   app.use(secureHeaders());
   // すべてのルートで Access の JWT を検証する
   app.use(accessAuth(options.access));
@@ -36,7 +41,6 @@ export function createApp(makeDataSource: MakeDataSource, options: AppOptions = 
   app.use(csrf());
   // 業務データの取り出し口
   app.use(async (c, next) => {
-    c.set("mock", null);
     c.set("data", makeDataSource(c));
     await next();
   });
@@ -46,7 +50,6 @@ export function createApp(makeDataSource: MakeDataSource, options: AppOptions = 
   app.route("/", contacts);
   app.route("/", memos);
   app.route("/", targets);
-  app.route("/", items);
 
   return app;
 }

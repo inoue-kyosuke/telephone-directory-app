@@ -1,5 +1,5 @@
 // 取次の判断（仕様書 5.4.3）
-// 本実装では DB設計 6.1 の SELECT が同じ結果を返す。仮データと画面の表示はこの関数を使う。
+// D1 版では DB設計 6.1 の SELECT が「優先」を返す。画面の表示はこの関数を使う。
 
 import type { SettingState, TransferRow } from "./types.ts";
 

@@ -4,13 +4,10 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.tsx";
 import { createD1DataSource } from "../src/data/d1.ts";
-import { createMockDataSource } from "../src/data/mock.ts";
 import type { CompanyInput, ContactInput } from "../src/domain/forms.ts";
 import { seedCommonData } from "./seed.ts";
 
 const data = createD1DataSource(env.DB);
-// 仮データ版は同じ共通ダミーデータから答えを作るので、同じ入力なら同じ結果になる
-const mock = createMockDataSource(null);
 const app = createApp((c) => createD1DataSource(c.env.DB));
 const BASE = "http://localhost:8787";
 const USER = "uketsuke@example.test";
@@ -90,17 +87,6 @@ describe("findCompanyDuplicates", () => {
       ),
     ).toEqual([]);
   });
-
-  it.each([
-    ["株式会社みらい求人", "みらいきゅうじん", "0300000001", null],
-    [null, "みらいきゅうじん", null, 1],
-    ["テスト商事", "てすとしょうじ", "0300000010", null],
-  ] as const)("仮データ版と同じ警告を返す（%s / %s / %s）", async (name, name_kana, phone, excludeId) => {
-    const input = company({ name, name_kana, phone });
-    expect(await data.findCompanyDuplicates(input, excludeId)).toEqual(
-      await mock.findCompanyDuplicates(input, excludeId),
-    );
-  });
 });
 
 describe("findContactDuplicates", () => {
@@ -154,15 +140,6 @@ describe("findContactDuplicates", () => {
       blocked: null,
       warnings: [],
     });
-  });
-
-  it.each([
-    [1, "佐藤美咲", "さとう みさき", "09000000001", null],
-    [2, null, "べつ", "09000000001", null],
-    [1, "佐藤 美咲", "さとう みさき", "09000000001", 1],
-  ] as const)("仮データ版と同じ結果を返す（会社%s / %s / %s / %s）", async (company_id, name, name_kana, phone, ex) => {
-    const input = contact({ company_id, name, name_kana, phone });
-    expect(await data.findContactDuplicates(input, ex)).toEqual(await mock.findContactDuplicates(input, ex));
   });
 });
 
