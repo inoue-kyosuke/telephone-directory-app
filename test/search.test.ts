@@ -21,28 +21,9 @@ function term(q: string): SearchTerm {
   return parsed.term;
 }
 
+// 会社ヒット時の展開・担当者のみヒット・完全一致を先頭・1ページ20社は D1 版で確かめる（test/d1-search-results.test.ts）
 describe("仮データでの検索（仕様書 5.5）", () => {
   const data = createMockDataSource(null);
-
-  it("会社がヒットしたら、その会社の有効な担当者を全員出す", async () => {
-    const result = await data.searchParties(term("みらい"), 1);
-    const hit = result.companies.find((h) => h.company.id === 1);
-    expect(hit?.contacts.map((c) => c.contact.id)).toEqual([1]);
-    expect(hit?.showingAllContacts).toBe(true);
-  });
-
-  it("担当者だけがヒットしたら、その担当者だけを出して「すべて表示」の導線を出す", async () => {
-    const result = await data.searchParties(term("やまおか"), 1);
-    expect(result.companies).toHaveLength(1);
-    expect(result.companies[0]?.contacts.map((c) => c.contact.id)).toEqual([2]);
-    expect(result.companies[0]?.showingAllContacts).toBe(false);
-  });
-
-  it("電話番号が完全一致した会社を先頭にする", async () => {
-    const result = await data.searchParties(term("03-0000-0002"), 1);
-    expect(result.companies[0]?.company.id).toBe(2);
-    expect(result.companies[0]?.phoneMatched).toBe(true);
-  });
 
   it("削除済みの会社・担当者は出さない", async () => {
     const result = await data.searchParties(term("たそがれ"), 1);
@@ -62,13 +43,6 @@ describe("仮データでの検索（仕様書 5.5）", () => {
       "益岡",
       "木村",
     ]);
-  });
-
-  it("1ページは20社", async () => {
-    const result = await data.searchParties(term("かぶしき"), 1);
-    expect(result.companies.length).toBeLessThanOrEqual(20);
-    const all = await data.searchParties(term("03000"), 1);
-    expect(all.totalPages).toBe(Math.ceil(all.totalCompanies / 20));
   });
 });
 
