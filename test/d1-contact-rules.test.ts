@@ -21,8 +21,7 @@ function post(path: string, form: Record<string, string>) {
   );
 }
 
-const contactCount = async () =>
-  (await env.DB.prepare("SELECT COUNT(*) AS n FROM contacts").first<{ n: number }>())?.n;
+const contactCount = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM contacts").first<{ n: number }>())?.n;
 
 const readContact = (id: number) => env.DB.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<Contact>();
 
