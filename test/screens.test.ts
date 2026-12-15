@@ -36,24 +36,8 @@ function post(path: string, form: Record<string, string>, opts: Opts = {}) {
 // S-02 会社詳細・S-03 担当者詳細の表示は D1 版のアプリで確かめる（test/d1-detail.test.ts）
 
 // 取次設定の変更の流れは D1 版のアプリで確かめる（test/d1-transfer-screens.test.ts）。
-// 「案」「方針」の AC（影響人数・競合）は #38・#40 で D1 版に移すまでここで確かめる
+// 影響人数（AC-RULE-14）は test/d1-preference-rules.test.ts。競合（AC-CONC-03）は #40 で D1 版に移すまでここで確かめる
 describe("取次設定の変更（S-02・S-03 の中）", () => {
-  it("会社設定の変更の確認に影響人数を出す（AC-RULE-14）", async () => {
-    const form = {
-      before_1: "unset",
-      after_1: "unset",
-      before_2: "unset",
-      after_2: "block",
-      before_3: "unset",
-      after_3: "unset",
-      before_4: "unset",
-      after_4: "unset",
-    };
-    const confirm = await (await post("/companies/30/transfer-settings/confirm", form, { htmx: true })).text();
-    expect(confirm).toContain("次のとおり変更します");
-    expect(confirm).toContain("この変更で「優先」の対象が変わる担当者: 2人");
-  });
-
   it("確認を表示した後に他の人が変えていたら保存しない（AC-CONC-03）", async () => {
     // 会社1の菊地は「つながない」なので、変更前を「未設定」として送ると競合
     const form = { before_1: "connect", after_1: "connect", before_2: "unset", after_2: "connect" };
