@@ -1,5 +1,5 @@
 // 検索語のチェックと正規化（仕様書 5.5、DB設計 4.1）
-// DB に問い合わせる前の処理なので、仮データでも本実装でもこのまま使う。
+// DB に問い合わせる前の処理。
 
 /** 検索・重複判定用の正規化: NFKC → 空白除去 → 英字小文字化 → カタカナをひらがなに（scripts/build-seed.ts と同じ） */
 export function normalizeText(s: string): string {

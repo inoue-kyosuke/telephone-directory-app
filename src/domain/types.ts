@@ -81,7 +81,7 @@ export type CallMemo = Audit & {
   request_token: string | null;
 };
 
-/** 全テーブルの行（仮データの入れ物） */
+/** 全テーブルの行（テストで使う共通ダミーデータ test/fixtures.generated.ts の入れ物） */
 export type Tables = {
   transfer_targets: TransferTarget[];
   companies: Company[];

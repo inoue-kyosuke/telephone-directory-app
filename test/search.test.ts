@@ -1,19 +1,13 @@
-// S-01 検索の仮データ版（画面モック: 仮データ = seed/common の共通ダミーデータ）
+// S-01 検索: 削除済みを出さないことと、取次先ごとの設定・「優先」を D1 版のデータ源で確かめる（仕様書 5.5）
+// （仮データ版で確かめていたものを D1 版に移した）
 
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.tsx";
-import { createMockDataSource, mockDataSourceFor } from "../src/data/mock.ts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createD1DataSource } from "../src/data/d1.ts";
 import { parseSearchTerm, type SearchTerm } from "../src/domain/search.ts";
+import { seedCommonData } from "./seed.ts";
 
-// 画面モックの状態の切り替え（?_mock=）は仮データ版にしかないので、仮データ版で確かめる
-const app = createApp(mockDataSourceFor);
-
-const BASE = "http://localhost:8787";
-
-function get(path: string) {
-  return app.request(`${BASE}${path}`, {}, { ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: "uketsuke@example.test" });
-}
+beforeEach(() => seedCommonData());
 
 function term(q: string): SearchTerm {
   const parsed = parseSearchTerm(q);
@@ -21,9 +15,9 @@ function term(q: string): SearchTerm {
   return parsed.term;
 }
 
-// 会社ヒット時の展開・担当者のみヒット・完全一致を先頭・1ページ20社は D1 版で確かめる（test/d1-search-results.test.ts）
-describe("仮データでの検索（仕様書 5.5）", () => {
-  const data = createMockDataSource(null);
+// 会社ヒット時の展開・担当者のみヒット・完全一致を先頭・1ページ20社は test/d1-search-results.test.ts
+describe("共通ダミーデータでの検索（D1 版）", () => {
+  const data = createD1DataSource(env.DB);
 
   it("削除済みの会社・担当者は出さない", async () => {
     const result = await data.searchParties(term("たそがれ"), 1);
@@ -43,13 +37,5 @@ describe("仮データでの検索（仕様書 5.5）", () => {
       "益岡",
       "木村",
     ]);
-  });
-});
-
-// 検索画面・共通ヘッダーの表示は D1 版のアプリで確かめる（test/d1-search-screen.test.ts）
-describe("S-01 検索画面（仮データ版のモックの状態）", () => {
-  it("?_mock=empty で0件の状態を表示できる", async () => {
-    const html = await (await get("/?q=%E3%81%BF%E3%82%89%E3%81%84&_mock=empty")).text(); // みらい
-    expect(html).toContain("該当する会社・担当者はありません");
   });
 });

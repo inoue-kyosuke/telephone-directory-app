@@ -4,7 +4,6 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.tsx";
 import { createD1DataSource } from "../src/data/d1.ts";
-import { mockDataSourceFor } from "../src/data/mock.ts";
 import { ACCESS_JWT_HEADER, type AccessOptions, UNAUTHORIZED_BODY } from "../src/middleware/access.ts";
 import { seedCommonData } from "./seed.ts";
 
@@ -40,8 +39,6 @@ function validJwt(email = USER) {
 }
 
 const d1App = () => createApp((c) => createD1DataSource(c.env.DB), { access });
-// D1 版でまだ実装していない画面（#33〜#37）は、同じ画面を仮データ版で確かめる
-const mockApp = () => createApp(mockDataSourceFor, { access });
 
 type Req = { method?: "GET" | "POST"; htmx?: boolean; token?: string; body?: Record<string, string> };
 
@@ -247,8 +244,7 @@ describe("作成者・更新者は JWT のメールアドレス", () => {
 
 describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () => {
   // アプリにログイン UI を持たない（仕様書 2.3、5.1）。全画面の HTML を有効な JWT で取得して確かめる
-  // D1 版で表示できる画面
-  const D1_SCREENS = [
+  const SCREENS = [
     "/",
     `/?q=${encodeURIComponent("みらい")}`,
     "/companies/1",
@@ -257,9 +253,6 @@ describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () 
     "/companies/1/edit",
     "/contacts/new?company_id=1",
     "/contacts/1/edit",
-  ];
-  // D1 版でまだ実装していない画面は、仮データ版で確かめる
-  const SCREENS = [
     "/companies/1/delete",
     "/contacts/1/delete",
     "/memos",
@@ -273,16 +266,8 @@ describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () 
   const hasLoginForm = (html: string) =>
     /type="password"/i.test(html) || /name="(password|passwd|login_?id|user_?id|username)"/i.test(html);
 
-  it.each(D1_SCREENS)("%s（D1 版）", async (path) => {
+  it.each(SCREENS)("%s（D1 版）", async (path) => {
     const res = await request(d1App(), path, { token: await validJwt() });
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("<html");
-    expect(hasLoginForm(html)).toBe(false);
-  });
-
-  it.each(SCREENS)("%s（仮データ版）", async (path) => {
-    const res = await request(mockApp(), path, { token: await validJwt() });
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("<html");

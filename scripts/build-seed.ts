@@ -1,6 +1,6 @@
 // 共通ダミーデータ（seed/common/*.csv）から、このアプリのDB用の seed/seed.sql を作る: npm run seed:build
 // CSV は全員共通の形式。CSV にない列（検索用の正規化カラム・作成者・更新者など）はここで補う。
-// 同じ行から、画面モック用の仮データ src/data/fixtures.generated.ts も作る（DB と同じ値で画面を確認するため）。
+// 同じ行から、テスト用の test/fixtures.generated.ts も作る（テストで、D1 に入れたのと同じ値を期待値に使うため）。
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ type Row = Record<string, string | null>;
 
 const CSV_DIR = "seed/common";
 const OUT = "seed/seed.sql";
-const FIXTURES_OUT = "src/data/fixtures.generated.ts";
+const FIXTURES_OUT = "test/fixtures.generated.ts";
 const SEED_USER = "seed@example.test";
 const BASE_TIME = "2026-11-01T00:00:00Z";
 
@@ -136,7 +136,7 @@ function insert(table: string, row: Record<string, Value>) {
   );
 }
 
-// 仮データ: DB に入る行を、DB の既定値（version・request_token）を補って TypeScript の値として書き出す
+// テスト用: DB に入る行を、DB の既定値（version・request_token）を補って TypeScript の値として書き出す
 function fixturesSource() {
   const withDefaults = (rows: Record<string, Value>[], extra: Record<string, Value>) =>
     rows.map((row) => ({ ...row, ...extra }));
@@ -150,7 +150,7 @@ function fixturesSource() {
   };
   return [
     "// このファイルは scripts/build-seed.ts が seed/common/*.csv から生成する。直接編集しない（npm run seed:build）",
-    'import type { Tables } from "../domain/types.ts";',
+    'import type { Tables } from "../src/domain/types.ts";',
     "",
     `export const fixtures: Tables = ${JSON.stringify(data, null, 2)};`,
     "",
