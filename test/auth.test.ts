@@ -104,15 +104,14 @@ describe("Cf-Access-Jwt-Assertion ヘッダなし（AC-AUTH-02）", () => {
 
 describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () => {
   // アプリにログイン UI を持たない（仕様書 2.3、5.1）。全画面の HTML を有効な JWT で取得して確かめる
+  // D1 版で表示できる画面
+  const D1_SCREENS = ["/", `/?q=${encodeURIComponent("みらい")}`, "/companies/1", "/contacts/1"];
+  // D1 版でまだ実装していない画面は、仮データ版で確かめる
   const SCREENS = [
-    "/",
-    `/?q=${encodeURIComponent("みらい")}`,
     "/companies/new",
-    "/companies/1",
     "/companies/1/edit",
     "/companies/1/delete",
     "/contacts/new?company_id=1",
-    "/contacts/1",
     "/contacts/1/edit",
     "/contacts/1/delete",
     "/memos",
@@ -126,10 +125,12 @@ describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () 
   const hasLoginForm = (html: string) =>
     /type="password"/i.test(html) || /name="(password|passwd|login_?id|user_?id|username)"/i.test(html);
 
-  it("D1 版で表示できる画面（検索）", async () => {
-    const res = await request(d1App(), "/", { token: await validJwt() });
+  it.each(D1_SCREENS)("%s（D1 版）", async (path) => {
+    const res = await request(d1App(), path, { token: await validJwt() });
     expect(res.status).toBe(200);
-    expect(hasLoginForm(await res.text())).toBe(false);
+    const html = await res.text();
+    expect(html).toContain("<html");
+    expect(hasLoginForm(html)).toBe(false);
   });
 
   it.each(SCREENS)("%s（仮データ版）", async (path) => {

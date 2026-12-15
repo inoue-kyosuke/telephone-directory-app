@@ -1,7 +1,204 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
+import { SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
+import type {
+  Company,
+  CompanyDetail,
+  Contact,
+  ContactDetail,
+  SearchCompany,
+  SearchResultPage,
+  SettingUpdate,
+  TransferRow,
+} from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
+
+/** LIKE の % _ \ を文字として扱うためのエスケープ（ESCAPE '\' と組で使う） */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * 検索の照合（仕様書 5.5、DB設計 4.1）。?1 = 数字の検索語、?2 = 正規化した検索語の LIKE パターン（使わない方は NULL）。
+ * 電話番号は数字の部分一致、名前・よみがなは正規化カラムの部分一致
+ */
+const matchSql = (alias: string) =>
+  `((?1 IS NOT NULL AND ${alias}.phone LIKE '%' || ?1 || '%')
+    OR (?2 IS NOT NULL AND (${alias}.name_norm LIKE ?2 ESCAPE '\\' OR ${alias}.kana_norm LIKE ?2 ESCAPE '\\')))`;
+
+/** 会社の検索。会社そのものがヒットしたか、有効な担当者がヒットした有効な会社を、並び順（仕様書 5.5）で返す */
+const SEARCH_COMPANIES_SQL = `
+  SELECT
+    c.id,
+    COALESCE(${matchSql("c")}, 0) AS company_hit,
+    COALESCE(c.phone = ?1, 0)
+      OR EXISTS (SELECT 1 FROM contacts x WHERE x.company_id = c.id AND x.deleted_at IS NULL AND x.phone = ?1)
+      AS phone_matched
+  FROM companies c
+  WHERE c.deleted_at IS NULL
+    AND (${matchSql("c")}
+      OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = c.id AND ct.deleted_at IS NULL AND ${matchSql("ct")}))
+  ORDER BY phone_matched DESC, c.kana_norm, c.id`;
+
+/** 表示する会社（?3 = 会社 ID の JSON 配列）の有効な担当者と、それぞれがヒットしたか */
+const SEARCH_CONTACTS_SQL = `
+  SELECT ct.*, COALESCE(${matchSql("ct")}, 0) AS contact_hit
+  FROM contacts ct
+  WHERE ct.deleted_at IS NULL AND ct.company_id IN (SELECT value FROM json_each(?3))
+  ORDER BY ct.kana_norm, ct.id`;
+
+async function searchParties(db: D1Database, term: SearchTerm, page: number): Promise<SearchResultPage> {
+  const digits = term.kind === "digits" ? term.digits : null;
+  const pattern = term.kind === "text" ? `%${escapeLike(term.text)}%` : null;
+
+  const { results: hits } = await db
+    .prepare(SEARCH_COMPANIES_SQL)
+    .bind(digits, pattern)
+    .all<{ id: number; company_hit: number; phone_matched: number }>();
+
+  const totalPages = Math.max(1, Math.ceil(hits.length / SEARCH_PAGE_SIZE));
+  const current = Math.min(Math.max(1, page), totalPages);
+  const pageHits = hits.slice((current - 1) * SEARCH_PAGE_SIZE, current * SEARCH_PAGE_SIZE);
+  const result = { totalCompanies: hits.length, page: current, totalPages };
+  if (pageHits.length === 0) return { companies: [], ...result };
+
+  const ids = JSON.stringify(pageHits.map((h) => h.id));
+  const [companies, contacts] = await db.batch([
+    db.prepare("SELECT * FROM companies WHERE id IN (SELECT value FROM json_each(?1))").bind(ids),
+    db.prepare(SEARCH_CONTACTS_SQL).bind(digits, pattern, ids),
+  ]);
+  const companyById = new Map(((companies?.results ?? []) as Company[]).map((c) => [c.id, c]));
+  const membersOf = new Map<number, { contact: Contact; hit: boolean }[]>();
+  for (const { contact_hit, ...contact } of (contacts?.results ?? []) as (Contact & { contact_hit: number })[]) {
+    const list = membersOf.get(contact.company_id) ?? [];
+    list.push({ contact, hit: contact_hit === 1 });
+    membersOf.set(contact.company_id, list);
+  }
+
+  // 会社がヒットしたら担当者を全員、担当者だけがヒットしたらその担当者だけを出す（仕様書 5.5）
+  const shown = pageHits.map((h) => {
+    const members = membersOf.get(h.id) ?? [];
+    const contacts = h.company_hit === 1 ? members : members.filter((m) => m.hit);
+    return { hit: h, members, contacts: contacts.map((m) => m.contact) };
+  });
+
+  // 取次設定は、会社単位と表示する担当者の分を1回で読む
+  const owners = shown.flatMap(({ hit, contacts }) => [
+    { companyId: hit.id, contactId: null },
+    ...contacts.map((ct) => ({ companyId: hit.id, contactId: ct.id })),
+  ]);
+  const transfer = await readTransferRows(db, owners);
+  let next = 0;
+  const take = () => transfer[next++] ?? [];
+
+  return {
+    companies: shown.map(({ hit, members, contacts }): SearchCompany => {
+      const company = companyById.get(hit.id);
+      if (!company) throw new Error(`会社 ${hit.id} を読めませんでした`);
+      return {
+        company,
+        phoneMatched: hit.phone_matched === 1,
+        companyTransfer: take(),
+        contacts: contacts.map((contact) => ({ contact, transfer: take() })),
+        showingAllContacts: contacts.length === members.length,
+      };
+    }),
+    ...result,
+  };
+}
+
+/** 取次設定を読む対象。会社だけを特定したときは contactId を null にする */
+export type TransferOwner = { companyId: number; contactId: number | null };
+
+/**
+ * 取次先ごとの会社設定・担当者設定と「優先」（DB設計 6.1）を、複数の対象についてまとめて読む。
+ * 対象は JSON の配列で1つの引数として渡し（D1 の引数の個数の上限を避ける）、owners と同じ順で返す。
+ */
+export async function readTransferRows(db: D1Database, owners: TransferOwner[]): Promise<TransferRow[][]> {
+  if (owners.length === 0) return [];
+  const { results } = await db
+    .prepare(
+      `SELECT
+         o.key                                AS owner_index,
+         t.id                                 AS target_id,
+         t.display_name,
+         COALESCE(cs.status, 'unset')         AS company_status,
+         COALESCE(ps.status, 'unset')         AS contact_status,
+         CASE
+           WHEN ps.status IS NOT NULL THEN 'contact'
+           WHEN cs.status IS NOT NULL THEN 'company'
+           ELSE NULL
+         END                                  AS preferred_side
+       FROM json_each(?1) o
+       CROSS JOIN transfer_targets t
+       LEFT JOIN company_transfer_settings cs
+         ON cs.target_id = t.id AND cs.company_id = json_extract(o.value, '$[0]')
+       LEFT JOIN contact_transfer_settings ps
+         ON ps.target_id = t.id AND ps.contact_id = json_extract(o.value, '$[1]')
+       WHERE t.deleted_at IS NULL
+       ORDER BY o.key, t.sort_order, t.id`,
+    )
+    .bind(JSON.stringify(owners.map((o) => [o.companyId, o.contactId])))
+    .all<TransferRow & { owner_index: number }>();
+
+  const grouped: TransferRow[][] = owners.map(() => []);
+  for (const { owner_index, ...row } of results) grouped[owner_index]?.push(row);
+  return grouped;
+}
+
+/** 取次設定の行の最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
+const settingUpdatesSql = (table: "company_transfer_settings" | "contact_transfer_settings", column: string) => `
+  SELECT s.target_id, s.updated_by, s.updated_at
+  FROM ${table} s
+  JOIN transfer_targets t ON t.id = s.target_id AND t.deleted_at IS NULL
+  WHERE s.${column} = ?1
+  ORDER BY t.sort_order, t.id`;
+
+async function getCompanyDetail(db: D1Database, id: number): Promise<CompanyDetail | null> {
+  const [company, updates, contacts] = await db.batch([
+    db.prepare("SELECT * FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db.prepare(settingUpdatesSql("company_transfer_settings", "company_id")).bind(id),
+    db.prepare("SELECT * FROM contacts WHERE company_id = ?1 AND deleted_at IS NULL ORDER BY kana_norm, id").bind(id),
+  ]);
+  const row = company?.results[0] as Company | undefined;
+  if (!row) return null;
+  const members = (contacts?.results ?? []) as Contact[];
+
+  const [transfer = [], ...memberTransfer] = await readTransferRows(db, [
+    { companyId: id, contactId: null },
+    ...members.map((ct) => ({ companyId: id, contactId: ct.id })),
+  ]);
+  return {
+    company: row,
+    transfer,
+    settingUpdates: (updates?.results ?? []) as SettingUpdate[],
+    contacts: members.map((contact, i) => ({ contact, transfer: memberTransfer[i] ?? [] })),
+  };
+}
+
+async function getContactDetail(db: D1Database, id: number): Promise<ContactDetail | null> {
+  const [contact, company, updates] = await db.batch([
+    db.prepare("SELECT * FROM contacts WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db
+      .prepare(
+        "SELECT * FROM companies WHERE id = (SELECT company_id FROM contacts WHERE id = ?1) AND deleted_at IS NULL",
+      )
+      .bind(id),
+    db.prepare(settingUpdatesSql("contact_transfer_settings", "contact_id")).bind(id),
+  ]);
+  const contactRow = contact?.results[0] as Contact | undefined;
+  const companyRow = company?.results[0] as Company | undefined;
+  if (!contactRow || !companyRow) return null;
+
+  const [transfer = []] = await readTransferRows(db, [{ companyId: companyRow.id, contactId: id }]);
+  return {
+    contact: contactRow,
+    company: companyRow,
+    transfer,
+    settingUpdates: (updates?.results ?? []) as SettingUpdate[],
+  };
+}
 
 export class NotImplementedError extends Error {
   constructor(method: string) {
@@ -38,14 +235,14 @@ export function createD1DataSource(db: D1Database): DataSource {
         myUnhandledCount: row?.n ?? 0,
       };
     },
-    searchParties: notImplemented("searchParties"),
-    getCompanyDetail: notImplemented("getCompanyDetail"),
+    searchParties: (term, page) => searchParties(db, term, page),
+    getCompanyDetail: (id) => getCompanyDetail(db, id),
     listCompanyOptions: notImplemented("listCompanyOptions"),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
     createCompany: notImplemented("createCompany"),
     updateCompany: notImplemented("updateCompany"),
     deleteCompany: notImplemented("deleteCompany"),
-    getContactDetail: notImplemented("getContactDetail"),
+    getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: notImplemented("findContactDuplicates"),
     createContact: notImplemented("createContact"),
     updateContact: notImplemented("updateContact"),

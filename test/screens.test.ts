@@ -33,31 +33,7 @@ function post(path: string, form: Record<string, string>, opts: Opts = {}) {
   );
 }
 
-describe("S-02 会社詳細・S-03 担当者詳細", () => {
-  it("会社詳細に会社情報・会社の取次設定・所属する担当者を出す", async () => {
-    const res = await get("/companies/29");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("株式会社ことのはデザイン");
-    expect(html).toContain("会社の取次設定");
-    expect(html).toContain("宮本 健一");
-    // 表示の段階には状態を変えるコントロールがない（AC-RULE-04）
-    expect(html).not.toContain('name="after_');
-  });
-
-  it("担当者詳細に担当者の設定と会社の設定（参照）の両方を出す（AC-RULE-17）", async () => {
-    const html = await (await get("/contacts/49")).text();
-    expect(html).toContain("担当者の取次設定");
-    expect(html).toContain("会社の設定（参照）");
-    expect(html).toContain("優先");
-  });
-
-  it("削除済みの会社は「対象が見つかりません」", async () => {
-    const res = await get("/companies/27");
-    expect(res.status).toBe(404);
-    expect(await res.text()).toContain("対象が見つかりません");
-  });
-});
+// S-02 会社詳細・S-03 担当者詳細の表示は D1 版のアプリで確かめる（test/d1-detail.test.ts）
 
 describe("取次設定の変更（S-02・S-03 の中）", () => {
   it("変更 → 確認 → 確定の順に進み、確認に変更前→変更後と影響人数を出す（AC-RULE-02・AC-RULE-14）", async () => {
