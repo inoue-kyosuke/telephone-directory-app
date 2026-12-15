@@ -28,6 +28,9 @@
       "Bash(git branch *)",
       "Bash(git switch *)",
       "Bash(git fetch *)",
+      "Bash(git rev-parse *)",
+      "Bash(git ls-remote *)",
+      "Bash(git merge origin/*)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git push -u origin feature/*)",
@@ -64,7 +67,9 @@
       "Bash(git push origin main)",
       "Bash(gh repo delete *)",
       "Read(./.env)",
-      "Read(./.dev.vars)"
+      "Read(./.dev.vars)",
+      "Bash(npm run loop:roadmap*)",
+      "Bash(claude *)"
     ]
   },
   "hooks": {
