@@ -41,7 +41,7 @@ describe("createApp", () => {
 describe("D1 版のデータ源", () => {
   it("未実装のメソッドは「未実装」のエラーを投げる", async () => {
     const data = createD1DataSource(env.DB);
-    await expect(data.listAddressees(false)).rejects.toThrow(NotImplementedError);
+    await expect(data.deleteMemo(1, 1, "a@example.test")).rejects.toThrow(NotImplementedError);
     await expect(data.listTargets()).rejects.toThrow(/未実装/);
   });
 });
