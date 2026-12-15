@@ -1,7 +1,47 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
+import type { TransferRow } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
+
+/** 取次設定を読む対象。会社だけを特定したときは contactId を null にする */
+export type TransferOwner = { companyId: number; contactId: number | null };
+
+/**
+ * 取次先ごとの会社設定・担当者設定と「優先」（DB設計 6.1）を、複数の対象についてまとめて読む。
+ * 対象は JSON の配列で1つの引数として渡し（D1 の引数の個数の上限を避ける）、owners と同じ順で返す。
+ */
+export async function readTransferRows(db: D1Database, owners: TransferOwner[]): Promise<TransferRow[][]> {
+  if (owners.length === 0) return [];
+  const { results } = await db
+    .prepare(
+      `SELECT
+         o.key                                AS owner_index,
+         t.id                                 AS target_id,
+         t.display_name,
+         COALESCE(cs.status, 'unset')         AS company_status,
+         COALESCE(ps.status, 'unset')         AS contact_status,
+         CASE
+           WHEN ps.status IS NOT NULL THEN 'contact'
+           WHEN cs.status IS NOT NULL THEN 'company'
+           ELSE NULL
+         END                                  AS preferred_side
+       FROM json_each(?1) o
+       CROSS JOIN transfer_targets t
+       LEFT JOIN company_transfer_settings cs
+         ON cs.target_id = t.id AND cs.company_id = json_extract(o.value, '$[0]')
+       LEFT JOIN contact_transfer_settings ps
+         ON ps.target_id = t.id AND ps.contact_id = json_extract(o.value, '$[1]')
+       WHERE t.deleted_at IS NULL
+       ORDER BY o.key, t.sort_order, t.id`,
+    )
+    .bind(JSON.stringify(owners.map((o) => [o.companyId, o.contactId])))
+    .all<TransferRow & { owner_index: number }>();
+
+  const grouped: TransferRow[][] = owners.map(() => []);
+  for (const { owner_index, ...row } of results) grouped[owner_index]?.push(row);
+  return grouped;
+}
 
 export class NotImplementedError extends Error {
   constructor(method: string) {
