@@ -1,10 +1,13 @@
 ---
 name: まとまり（親 Issue）
-about: いくつかの子 Issue を親ブランチにまとめてから main に入れる単位。人が確認して ready-for-agent を付けると、子 Issue の作成から実装までを Claude に任せる
+about: いくつかの子 Issue を親ブランチにまとめてから Base（step1 か main）に入れる単位。人が確認して ready-for-agent を付けると、子 Issue の作成から実装までを Claude に任せる。auto-merge も付けると、親ブランチの PR のマージも任せる（Base が main のときは除く）
 labels: needs-triage
 ---
 
+Roadmap: #<ロードマップ Issue の番号>（ロードマップが無ければこの行を消す）
+Base: step1（ロードマップが無ければ main）
 Branch: epic/<短い英語名>
+Blocked by: #<先に済ませる親 Issue の番号>（無ければこの行を消す）
 
 ## 目的
 

@@ -5,38 +5,51 @@ Claude Code が Issue を1件ずつ片付けるときの手順。親 Issue の�
 ## 全体の流れと人の役割
 
 ```
-1. Claude が議事録を読み、仕様書・DB設計を直す PR を作る   → 人が確認して main にマージ   （issue-writing.md）
-2. Claude が親 Issue を作る（needs-triage）                → 人が確認して ready-for-agent を付ける
-3. 人が「親 Issue #N を進めて」と頼む
-4. Claude が子 Issue を作り、子 Issue ごとに ブランチ → PR → CI が通ったら親ブランチへマージ を繰り返す（この文書）
-5. Claude が親ブランチ → main の PR を作る                → 人が確認して main にマージ
+1. Claude が議事録を読み、仕様書・DB設計を直す PR を作る     → 人が確認して main にマージ           （issue-writing.md）
+2. Claude がロードマップ Issue を作る（needs-triage）        → 人が確認する                         （issue-writing.md）
+3. Claude がロードマップの親 Issue を全部作る（needs-triage）→ 人が確認して ready-for-agent を付ける  （issue-writing.md）
+                                                               任せてよければ auto-merge も付ける
+4. 人が「親 Issue #N を進めて」と頼む
+5. Claude が子 Issue を作り、子 Issue ごとに ブランチ → PR → CI が通ったら親ブランチへマージ を繰り返す
+6. Claude が親ブランチ → step1 の PR を作る                  → 人が確認してマージ（auto-merge なら CI が通ったら Claude がマージ）
+7. 4〜6 をロードマップの親 Issue の数だけ、順番に繰り返す
+8. Claude が step1 → main の PR を作る                       → 人が確認して main にマージ
 ```
 
-人が判断するのは、**親 Issue に `ready-for-agent` を付けるとき**と、**`main` あての PR をマージするとき**の2か所。子 Issue・子ブランチ・子 PR は Claude に任せる。
-Claude は `ready-for-agent` を付けられず、`main` あての PR をマージできない（`.claude/hooks/guard-gh.mjs` と `.claude/settings.json` で止めている）。
+人が判断するのは次の4つ。子 Issue・子ブランチ・子 PR は Claude に任せる。
 
-## 親 Issue と親ブランチ
+- 仕様書を直す PR と、ロードマップ Issue を確認する
+- 親 Issue に `ready-for-agent` を付ける（任せてよければ `auto-merge` も付ける）
+- `auto-merge` の無い親ブランチの PR をマージする
+- `main` あての PR をマージする
 
-いくつかの Issue をまとめて仕上げてから `main` に入れるときは、親 Issue と親ブランチを使う。1 Issue = 1 ブランチ = 1 PR の関係は親子どちらでも変えない。
+Claude は `ready-for-agent`・`auto-merge` を付けられず、`main` あての PR と `auto-merge` の無い親ブランチの PR をマージできない（`.claude/hooks/guard-gh.mjs` で止めている）。
+
+ロードマップを作らず、親 Issue を1つだけ進めることもできる。そのときは親 Issue の `Base:` を `main` にし、手順6の PR は `main` あてになる（必ず人がマージ）。
+
+## ブランチと Issue の対応
 
 ```
 main
- └─ epic/<短い英語名>          ← 親ブランチ（親 Issue に対応）
-     ├─ feature/issue-<番号>-…  ← 子 Issue のブランチ → 親ブランチあてに PR → CI が通ったら Claude がマージ
+ └─ step1                        ← まとめ用ブランチ（ロードマップ Issue に対応。人が最初に作る）
+     ├─ epic/<短い英語名>          ← 親ブランチ（親 Issue に対応）
+     │   ├─ feature/issue-<番号>-…  ← 子 Issue のブランチ → 親ブランチあてに PR → CI が通ったら Claude がマージ
+     │   └─ …
+     │   親ブランチ → step1 の PR → 人がマージ（auto-merge なら Claude）
      └─ …
- 子 Issue が全部そろったら、親ブランチ → main の PR（親 Issue に対応）→ 人がマージ
+ step1 → main の PR → 人がマージ
 ```
 
-| | 親 Issue | 子 Issue |
-| --- | --- | --- |
-| ブランチ | `epic/<短い英語名>`（`main` から切る） | `feature/issue-<番号>-<短い英語名>`（親ブランチから切る） |
-| PR の向き先 | `main` | 親ブランチ |
-| 作る人 | Claude（`needs-triage` で作り、人が確認する） | Claude（親が承認されてから） |
-| PR をマージする人 | 人 | Claude（CI が通ってから） |
-| `ready-for-agent` | 人が付ける。これが子 Issue も含めた着手の許可になる | 付けない |
-| 本文に書くこと | `Branch: epic/<短い英語名>`、範囲、AC の対応表、子 Issue への分け方の予定、子 Issue のチェックリスト、未決事項 | 先頭に `Parent: #<親の番号>`（必要なら `Blocked by: #M` も） |
+| | ロードマップ Issue | 親 Issue | 子 Issue |
+| --- | --- | --- | --- |
+| ブランチ | `step1` | `epic/<短い英語名>`（`Base:` から切る） | `feature/issue-<番号>-<短い英語名>`（親ブランチから切る） |
+| PR の向き先 | `main` | `Base:`（`step1` か `main`） | 親ブランチ |
+| 作る人 | Claude（`needs-triage`、人が確認する） | Claude（`needs-triage`、人が確認する） | Claude（親が承認されてから） |
+| PR をマージする人 | 人 | 人。`Base:` が `main` 以外で `auto-merge` があれば Claude（CI が通ってから） | Claude（CI が通ってから） |
+| ラベル | 付けない | 人が `ready-for-agent`（子 Issue も含めた着手の許可）、任せるなら `auto-merge` | 付けない |
+| 本文に書くこと | `Branch: step1`、親 Issue の予定（順番・範囲・依存）、仕様書の節の割り当て、未決事項 | `Roadmap: #<番号>`、`Base:`、`Branch:`、範囲、AC の対応表、子 Issue への分け方の予定、子 Issue のチェックリスト、未決事項 | 先頭に `Parent: #<親の番号>`（必要なら `Blocked by: #M` も） |
 
-テンプレートは `.github/ISSUE_TEMPLATE/epic.md`（親）と `agent-task.md`（子）。
+テンプレートは `.github/ISSUE_TEMPLATE/roadmap.md`・`epic.md`・`agent-task.md`。
 
 小さな単発の修正には親を作らない。`Parent:` の無い Issue は、人が `ready-for-agent` を付けたものだけを扱い、`main` から切って `main` に PR を出す。マージは人がする。
 
@@ -51,6 +64,7 @@ main
 7. **PR を作る**: `git push -u origin <ブランチ>` → `gh pr create --base <ベースブランチ>`。本文に満たした AC の一覧と、人に判断してほしい点を書く
    - ベースが `main` のとき: `Closes #<番号>` を書く
    - ベースが親ブランチのとき: `Part of #<親の番号>` と `Refs #<番号>` を書く（GitHub は `main` へのマージでしか Issue を閉じないため。閉じるのは最後の `main` あての PR）
+   - `Closes` は1つの Issue ごとに1行ずつ書く（`Closes #1, #2` と書くと #2 は閉じない）
 8. **マージする（ベースが親ブランチのときだけ）**: `gh pr checks <PR番号> --watch` で CI を待つ。通ったら `gh pr merge <PR番号> --squash --delete-branch`。CI が落ちたら直して push し、もう一度待つ。ベースが `main` のときはマージせず、人に任せる
 9. **報告する**: PR の URL と、やらなかったこと・迷ったことを短く伝える
 
@@ -59,24 +73,34 @@ main
 「親 Issue #N を進めて」と頼まれたら、次のように進める。
 
 1. **親 Issue を確かめる**: `ready-for-agent` が付いていなければ始めない（人がまだ承認していない）。範囲、AC の対応表、子 Issue への分け方の予定、未決事項を読み、参照している仕様書・DB設計の節も読む
-2. **親ブランチを用意する**: `Branch:` の親ブランチが GitHub に無ければ作る: `git fetch origin` → `git switch -c epic/<短い英語名> origin/main` → `git push -u origin epic/<短い英語名>`
+2. **親ブランチを用意する**: `Branch:` の親ブランチが GitHub に無ければ、`Base:` から作る: `git fetch origin` → `git switch -c epic/<短い英語名> origin/<Base>` → `git push -u origin epic/<短い英語名>`。`Base:` のブランチ（`step1` など）が無ければ止まって人に聞く
 3. **子 Issue を作る**（まだ無いときだけ）: 「子 Issue への分け方の予定」どおりに、テンプレート `.github/ISSUE_TEMPLATE/agent-task.md` で作る
    - `gh issue create --title "…" --body-file <ファイル>`。ラベルは付けない。本文の先頭に `Parent: #<親>`、依存があれば `Blocked by: #<番号>`
    - **受け入れ条件は、親の AC の対応表で「扱う」とした AC から選ぶ。** 親に無い要件を足さない。対応表で扱う AC は、どれかの子 Issue に必ず入れる
    - 作ったら、親 Issue の「子 Issue」のチェックリストと AC の対応表に番号を書き込む（`gh issue edit <親> --body-file …`）
 4. **子 Issue を1件ずつ片付ける**: チェックリストの上から順に、`Blocked by` が済んだものを1件選び、「1周の流れ」を回す。マージしたら、チェックリストのその行にチェックを入れる
 5. **途中で止まるとき**: 「止まって人に聞くとき」に当たったら、そこで全体を止める（ほかの子 Issue に飛ばない）
-6. **main あての PR を作る**: 子 Issue が全部マージ済みになったら、親ブランチ → `main` の PR を作る
-   - `main` と競合していたら、`main` を親ブランチに取り込んで（`git merge origin/main`）直し、`npm run check` を通して push する
-   - 本文に書くこと: `Closes #<親>, #<子>, …`、**AC の対応表**（AC ごとに、扱った子 PR と確かめたテスト）、子 PR の一覧、親 Issue の未決事項のうち残っているもの、人に判断してほしい点
-   - **マージは人がする**。人が見るのはこの PR だけなので、親 Issue の内容どおりにできたかをこの本文で確かめられるようにする
+6. **親ブランチの PR を作る**: 子 Issue が全部マージ済みになったら、親ブランチ → `Base:` の PR を作る
+   - `Base:` と競合していたら、`Base:` を親ブランチに取り込んで（`git merge origin/<Base>`）直し、`npm run check` を通して push する
+   - 本文に書くこと: `Refs #<親>`（`Base:` が `main` なら、親と子それぞれに `Closes #<番号>` を1行ずつ）、**AC の対応表**（AC ごとに、扱った子 PR と確かめたテスト）、子 PR の一覧、親 Issue の未決事項のうち残っているもの、人に判断してほしい点
+   - 人が見るのはこの PR だけなので、親 Issue の内容どおりにできたかをこの本文で確かめられるようにする
+7. **マージする（`auto-merge` のときだけ）**: 親 Issue に `auto-merge` が付いていて、`Base:` が `main` でなければ、`gh pr checks <PR番号> --watch` で CI を待ち、通ったら `gh pr merge <PR番号> --merge` でマージする（子 PR ごとのコミットを残すため squash しない）。それ以外は人に任せる
+8. **ロードマップを更新する**: `Roadmap:` があれば、ロードマップ Issue の親 Issue の一覧のその行に、PR の番号と状態（人の確認待ち / マージ済み）を書き込む
+
+## まとめ用ブランチ（step1）を main に入れるとき
+
+ロードマップの親 Issue が全部 `step1` にマージ済みになり、人に頼まれたら、`step1` → `main` の PR を作る。
+
+- `main` と競合していたら、止まって人に聞く（`step1` への push は許可していない）
+- 本文に書くこと: ロードマップ・親・子の Issue それぞれに `Closes #<番号>` を1行ずつ、親ブランチの PR の一覧と、そのうち `auto-merge` で Claude がマージしたもの（人がまだ見ていないので、重点的に確認してもらう）、ロードマップの未決事項のうち残っているもの
+- **マージは人がする**
 
 ## `Blocked by` の読み方
 
 `Blocked by: #M` の #M が次のどちらかなら「済んだ」とみなして着手してよい。どちらでもなければ選ばない。
 
 - #M が完了として閉じている（`not planned` で閉じたものは済んだとみなさない。`gh issue view <M> --json state,stateReason` で確かめる）
-- #M に親 Issue があり、#M の PR が親ブランチにマージ済み（`gh pr list --base <親ブランチ> --state merged --search "Refs #M"` などで確かめる）
+- #M の PR が、#M のベースブランチ（子 Issue なら親ブランチ、親 Issue なら `Base:` のブランチ）にマージ済み（`gh pr list --base <ベースブランチ> --state merged --search "Refs #M"` などで確かめる）
 
 まだ済んでいない Issue の上に、ブランチや PR を重ねて先回りしない。
 
@@ -93,21 +117,25 @@ main
 ## やってはいけないこと
 
 - `main` への直接の push、`main` あての PR のマージ、デプロイ・削除（`.claude/settings.json` の deny と `guard-gh.mjs` でも止めている）
-- `ready-for-agent` を付けること（付けるのは人）
+- `ready-for-agent`・`auto-merge` を付けること（付けるのは人）
 - CI が通る前に親ブランチへマージすること
 - テストを消す・`skip` する・期待値を実装に合わせて書き換えて check を通すこと
 - 1つの PR に複数の Issue を混ぜること
-- 頼まれていない Issue を作ること（Claude が作る Issue は、`issue-writing.md` の親 Issue と、承認された親 Issue の子 Issue だけ）
+- 承認済みの親 Issue の本文を書き換えること（チェックリストと番号・PR の書き込みは除く）。前の親 Issue の実装で、後ろの親 Issue を直した方がよいと分かったら、親ブランチの PR の本文と後ろの親 Issue へのコメントで人に知らせる
+- 頼まれていない Issue を作ること（Claude が作る Issue は、`issue-writing.md` のロードマップ Issue・親 Issue と、承認された親 Issue の子 Issue だけ）
 - 親 Issue の AC の対応表に無い要件を、子 Issue に足すこと
 
 ## `ready-for-agent` を付ける条件（人が確かめること）
 
 **親 Issue**（テンプレート `.github/ISSUE_TEMPLATE/epic.md`）:
 
+- **`Base:`**（`step1` か `main`）と **`Branch:`** がある。ロードマップから作ったものは `Roadmap:` がある
 - **目的**と**範囲・範囲外**がある
 - **AC の対応表**に、対象の節の AC が全部並び、扱うか扱わないか（理由）が書いてある。扱う AC は「決定」だけで、各行に根拠（AC の ID か節番号）がある
 - **子 Issue への分け方の予定**が、実装する順に並び、子 Issue 1つが1つの PR で終わる大きさ（目安: 変更ファイル10個以内）で、10件以内
 - **未決事項**に、案・保留が書いてある
+
+**`auto-merge` も付けるか**: 付けると、親ブランチ → `step1` の PR を人が見ずに Claude がマージし、人の目に触れるのは最後の `step1` → `main` の PR になる。仕様がはっきりしていて、ほかへの影響が小さい親 Issue に限って付ける。迷ったら付けない
 
 **単発の Issue**（テンプレート `.github/ISSUE_TEMPLATE/agent-task.md`）:
 
@@ -129,4 +157,8 @@ gh label create needs-info      --color fbca04 --description "Waiting on reporte
 gh label create ready-for-agent --color 0e8a16 --description "Fully specified, ready for an AFK agent"
 gh label create ready-for-human --color 1d76db --description "Requires human implementation"
 gh label create wontfix         --color ffffff --description "Will not be actioned"
+# 親ブランチの PR を Claude に任せるときに、人が親 Issue に付けるラベル
+gh label create auto-merge      --color 5319e7 --description "Claude may merge the epic PR into the integration branch after CI"
 ```
+
+まとめ用ブランチは、ロードマップを始める前に人が作る（例: `git push origin origin/main:refs/heads/step1`）。
