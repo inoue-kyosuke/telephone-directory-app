@@ -58,57 +58,12 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 // （test/d1-memo-list.test.ts・test/d1-memo-handled.test.ts）
 
 // S-06 取次メモの登録/編集は D1 版のアプリで確かめる（test/d1-memo-*.test.ts）。
-// 「方針」「案」の AC は #39 で D1 版に移すまでここで確かめる
-describe("S-06 取次メモの登録/編集", () => {
-  it("電話番号が複数の担当者に一致したら、すべて候補に出す（AC-MEMO-09）", async () => {
-    const html = await (await get("/memos/candidates?caller_phone=090-0000-0032", { htmx: true })).text();
-    expect(html).toContain("森 正樹");
-    expect(html).toContain("池田 理恵");
-  });
+// 相手の候補（AC-MEMO-09）は test/d1-memo-link.test.ts、
+// 削除済みの取次先が宛先のメモ（AC-MEMO-37）は test/d1-memo-deleted-addressee.test.ts
 
-  it("削除済みの取次先が宛先のメモは、その宛先も選択肢に残す（AC-MEMO-37）", async () => {
-    const list = await (await get("/memos?addressee=5&handled=all")).text();
-    const id = list.match(/id="memo-(\d+)"/)?.[1];
-    expect(id).toBeDefined();
-    const html = await (await get(`/memos/${id}/edit`)).text();
-    expect(html).toContain("佐野（削除済み）");
-  });
-});
+// S-07 削除の確認（AC-DEL-01・10・13〜15）は D1 版のアプリで確かめる（test/d1-delete-confirm.test.ts）
 
-describe("S-07 削除の確認", () => {
-  it("会社の削除は、所属する担当者の人数を出し、会社名の入力を求める（AC-DEL-01・AC-DEL-14）", async () => {
-    const page = await (await get("/companies/30/delete")).text();
-    expect(page).toContain("所属する担当者 3 名も削除されます");
-
-    const wrong = await post("/companies/30/delete", { version: "1", confirm_text: "株式会社" });
-    expect(wrong.status).toBe(422);
-    expect(await wrong.text()).toContain("入力が一致しません");
-
-    const ok = await post("/companies/30/delete", { version: "1", confirm_text: "株式会社あかね精機" });
-    expect(ok.status).toBe(303);
-    expect(ok.headers.get("Location")).toBe("/?done=deleted");
-  });
-
-  it("取次メモ・取次先は「削除」の入力を求める（AC-DEL-13）", async () => {
-    const wrong = await post("/memos/1/delete", { version: "1", confirm_text: "けす" });
-    expect(await wrong.text()).toContain("入力が一致しません");
-    const ok = await post("/memos/1/delete", { version: "1", confirm_text: "削除" });
-    expect(ok.headers.get("Location")).toBe("/memos?done=deleted");
-  });
-});
-
-describe("S-08 取次先一覧", () => {
-  it("有効な取次先だけを出す", async () => {
-    const html = await (await get("/targets")).text();
-    for (const name of ["社長", "菊地", "益岡", "木村"]) expect(html).toContain(name);
-    expect(html).not.toContain("佐野");
-  });
-
-  it("取次先の削除確認に、未対処の取次メモの件数を出す（AC-DEL-15）", async () => {
-    const html = await (await get("/targets/4/delete")).text();
-    expect(html).toMatch(/未対処の取次メモが \d+ 件あります/);
-  });
-});
+// S-08 取次先一覧（AC-UI-07）は D1 版のアプリで確かめる（test/d1-targets-list.test.ts）
 
 describe("モックの状態の切り替え", () => {
   it("?_mock=notfound で「対象が見つかりません」になり、Cookie に残る", async () => {
