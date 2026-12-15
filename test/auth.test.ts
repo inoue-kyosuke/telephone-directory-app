@@ -106,20 +106,16 @@ describe("Cf-Access-Jwt-Assertion ヘッダなし（AC-AUTH-02）", () => {
       .setExpirationTime("5m")
       .sign(otherKey);
     for (const token of [undefined, "not-a-jwt", forged]) {
-      const res = await request(companyWriteApp(), "/companies", { method: "POST", body, token });
+      const res = await request(d1App(), "/companies", { method: "POST", body, token });
       expect(res.status, String(token)).toBe(401);
     }
     expect(await count()).toBe(before);
   });
 });
 
-// 会社の登録の重複の判定（findCompanyDuplicates）は #72 で D1 版にする。それまでは「重複なし」に差し替える
-const companyWriteApp = () =>
-  createApp((c) => ({ ...createD1DataSource(c.env.DB), findCompanyDuplicates: async () => [] }), { access });
-
 describe("作成者・更新者は JWT のメールアドレス", () => {
   async function registerCompany(body: Record<string, string>) {
-    const res = await request(companyWriteApp(), "/companies", {
+    const res = await request(d1App(), "/companies", {
       method: "POST",
       token: await validJwt("a@example.test"),
       body: { name: "テスト商事", name_kana: "てすとしょうじ", request_token: "t-auth", ...body },

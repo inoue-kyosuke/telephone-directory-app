@@ -1,6 +1,7 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
+import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
@@ -9,6 +10,7 @@ import type {
   CompanyOption,
   Contact,
   ContactDetail,
+  ContactDuplicates,
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
@@ -322,6 +324,70 @@ async function createContact(
 }
 
 /**
+ * 会社の重複の警告（仕様書 5.2.1、DB設計 4.1）。有効な会社（編集中の会社を除く）と比べ、
+ * 正規化した会社名（空でないとき）かよみがなが同じなら1つ、電話番号（空でないとき）が同じならもう1つ警告する
+ */
+async function findCompanyDuplicates(db: D1Database, input: CompanyInput, excludeId: number | null): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT name, name_kana,
+         COALESCE(name_norm = ?1, 0) AS name_hit,
+         kana_norm = ?2              AS kana_hit,
+         COALESCE(phone = ?3, 0)     AS phone_hit
+       FROM companies
+       WHERE deleted_at IS NULL AND (?4 IS NULL OR id <> ?4)
+         AND (name_norm = ?1 OR kana_norm = ?2 OR phone = ?3)
+       ORDER BY id`,
+    )
+    .bind(normOrNull(input.name), normalizeText(input.name_kana), input.phone, excludeId)
+    .all<{ name: string | null; name_kana: string; name_hit: number; kana_hit: number; phone_hit: number }>();
+
+  const warnings: string[] = [];
+  for (const c of results) {
+    if (c.name_hit === 1) warnings.push(`同じ会社名の会社「${displayName(c)}」が登録されています`);
+    else if (c.kana_hit === 1) warnings.push(`同じよみがなの会社「${displayName(c)}」が登録されています`);
+    if (c.phone_hit === 1) warnings.push(`同じ電話番号の会社「${displayName(c)}」が登録されています`);
+  }
+  return warnings;
+}
+
+/**
+ * 担当者の重複（仕様書 5.2.2、DB設計 4.2）。有効な担当者（編集中の担当者を除く）のうち、
+ * 同じ会社で（正規化した氏名かよみがなが同じ）かつ電話番号が同じなら登録不可、電話番号が同じ担当者がいれば警告
+ */
+async function findContactDuplicates(
+  db: D1Database,
+  input: ContactInput,
+  excludeId: number | null,
+): Promise<ContactDuplicates> {
+  const { results } = await db
+    .prepare(
+      `SELECT ct.name, ct.name_kana, co.name AS company_name, co.name_kana AS company_kana,
+         ct.company_id = ?1 AND (COALESCE(ct.name_norm = ?2, 0) OR ct.kana_norm = ?3) AS blocks
+       FROM contacts ct
+       LEFT JOIN companies co ON co.id = ct.company_id
+       WHERE ct.deleted_at IS NULL AND (?5 IS NULL OR ct.id <> ?5) AND ct.phone = ?4
+       ORDER BY ct.id`,
+    )
+    .bind(input.company_id, normOrNull(input.name), normalizeText(input.name_kana), input.phone, excludeId)
+    .all<{
+      name: string | null;
+      name_kana: string;
+      company_name: string | null;
+      company_kana: string | null;
+      blocks: number;
+    }>();
+
+  const warnings = results.map((c) => {
+    const company =
+      c.company_kana === null ? "" : `（${displayName({ name: c.company_name, name_kana: c.company_kana })}）`;
+    return `同じ電話番号の担当者「${displayName(c)}${company}」が登録されています`;
+  });
+  const blocked = results.some((c) => c.blocks === 1) ? "同じ会社に同じ氏名・電話番号の担当者が登録済みです" : null;
+  return { blocked, warnings };
+}
+
+/**
  * 版を確かめて更新する文と、対象（と参照先）がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
  * 更新件数が0のとき、有効でなければ「対象なし」、有効なら版が違うので「競合」
  */
@@ -440,12 +506,12 @@ export function createD1DataSource(db: D1Database): DataSource {
     searchParties: (term, page) => searchParties(db, term, page),
     getCompanyDetail: (id) => getCompanyDetail(db, id),
     listCompanyOptions: () => listCompanyOptions(db),
-    findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
+    findCompanyDuplicates: (input, excludeId) => findCompanyDuplicates(db, input, excludeId),
     createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
     updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
     deleteCompany: notImplemented("deleteCompany"),
     getContactDetail: (id) => getContactDetail(db, id),
-    findContactDuplicates: notImplemented("findContactDuplicates"),
+    findContactDuplicates: (input, excludeId) => findContactDuplicates(db, input, excludeId),
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
     deleteContact: notImplemented("deleteContact"),

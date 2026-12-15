@@ -8,11 +8,7 @@ import type { Contact } from "../src/domain/types.ts";
 import { seedCommonData } from "./seed.ts";
 
 const data = createD1DataSource(env.DB);
-// 重複の判定（findContactDuplicates）は #72 で D1 版にする。それまでは「重複なし」に差し替える
-const app = createApp((c) => ({
-  ...createD1DataSource(c.env.DB),
-  findContactDuplicates: async () => ({ blocked: null, warnings: [] }),
-}));
+const app = createApp((c) => createD1DataSource(c.env.DB));
 const BASE = "http://localhost:8787";
 const USER = "uketsuke@example.test";
 const localEnv = { ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: USER };

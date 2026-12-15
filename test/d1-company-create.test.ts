@@ -9,8 +9,7 @@ import type { Company } from "../src/domain/types.ts";
 import { seedCommonData } from "./seed.ts";
 
 const data = createD1DataSource(env.DB);
-// 重複の判定（findCompanyDuplicates）は #72 で D1 版にする。それまでは「重複なし」に差し替える
-const app = createApp((c) => ({ ...createD1DataSource(c.env.DB), findCompanyDuplicates: async () => [] }));
+const app = createApp((c) => createD1DataSource(c.env.DB));
 const BASE = "http://localhost:8787";
 const USER = "uketsuke@example.test";
 
@@ -118,18 +117,20 @@ describe("createCompany", () => {
 
 describe("S-04 会社の登録（D1 版）", () => {
   it("登録すると保存され、検索に出て、全取次先が「未設定」（AC-CO-01・AC-RULE-01）", async () => {
+    // 共通ダミーデータの会社10 が AC の電話番号 0300000010 を持ち、同じ電話番号の警告（AC-CO-11、#38）が出るため、
+    // 重なっていない番号で登録する（test/d1-search.test.ts の AC-CT-15 と同じ）
     const id = savedId(
       await post("/companies", {
         name: "テスト商事",
         name_kana: "てすとしょうじ",
-        phone: "0300000010",
+        phone: "0300000100",
         request_token: "t-co-01",
       }),
     );
     const parsed = parseSearchTerm("テスト商事");
     if (!parsed.ok) throw new Error(parsed.message);
     const found = (await data.searchParties(parsed.term, 1)).companies.find((c) => c.company.id === id);
-    expect(found?.company.phone).toBe("0300000010");
+    expect(found?.company.phone).toBe("0300000100");
     expect(found?.companyTransfer.map((t) => t.company_status)).toEqual(["unset", "unset", "unset", "unset"]);
 
     const detail = await data.getCompanyDetail(id);
