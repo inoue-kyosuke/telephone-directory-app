@@ -94,11 +94,50 @@ describe("Cf-Access-Jwt-Assertion ヘッダなし（AC-AUTH-02）", () => {
     expect(body).not.toContain("株式会社みらい求人");
   });
 
-  it("ヘッダなしで送った書き込みは D1 に届かない", async () => {
-    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM companies").first<{ n: number }>();
-    await request(d1App(), "/companies", { method: "POST", body: { name_kana: "てすと", request_token: "t" } });
-    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM companies").first<{ n: number }>();
-    expect(after?.n).toBe(before?.n);
+  it("ヘッダなし・不正な JWT で送った会社の登録は 401 で、D1 に届かない（AC-AUTH-06）", async () => {
+    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM companies").first<{ n: number }>())?.n;
+    const before = await count();
+    const body = { name_kana: "てすと", request_token: "t" };
+    const otherKey = (await generateKeyPair("RS256")).privateKey;
+    const forged = await new SignJWT({ email: USER })
+      .setProtectedHeader({ alg: "RS256", kid: KID })
+      .setIssuer(`https://${TEAM_DOMAIN}`)
+      .setAudience(AUD)
+      .setExpirationTime("5m")
+      .sign(otherKey);
+    for (const token of [undefined, "not-a-jwt", forged]) {
+      const res = await request(companyWriteApp(), "/companies", { method: "POST", body, token });
+      expect(res.status, String(token)).toBe(401);
+    }
+    expect(await count()).toBe(before);
+  });
+});
+
+// 会社の登録の重複の判定（findCompanyDuplicates）は #72 で D1 版にする。それまでは「重複なし」に差し替える
+const companyWriteApp = () =>
+  createApp((c) => ({ ...createD1DataSource(c.env.DB), findCompanyDuplicates: async () => [] }), { access });
+
+describe("作成者・更新者は JWT のメールアドレス", () => {
+  async function registerCompany(body: Record<string, string>) {
+    const res = await request(companyWriteApp(), "/companies", {
+      method: "POST",
+      token: await validJwt("a@example.test"),
+      body: { name: "テスト商事", name_kana: "てすとしょうじ", request_token: "t-auth", ...body },
+    });
+    expect(res.status).toBe(303);
+    const id = Number(res.headers.get("Location")?.match(/^\/companies\/(\d+)/)?.[1]);
+    return env.DB.prepare("SELECT created_by, updated_by FROM companies WHERE id = ?")
+      .bind(id)
+      .first<{ created_by: string; updated_by: string }>();
+  }
+
+  it("会社を登録すると、作成者・更新者が JWT のメールアドレスで記録される（AC-AUTH-08）", async () => {
+    expect(await registerCompany({})).toEqual({ created_by: "a@example.test", updated_by: "a@example.test" });
+  });
+
+  it("本文に更新者を含めても無視される（AC-AUTH-09）", async () => {
+    const row = await registerCompany({ updated_by: "b@example.test", created_by: "b@example.test" });
+    expect(row).toEqual({ created_by: "a@example.test", updated_by: "a@example.test" });
   });
 });
 
