@@ -73,3 +73,57 @@ describe("会社の入力ルール（D1 版）", () => {
     expect(html).not.toContain("ミライ");
   });
 });
+
+describe("会社の重複の警告（D1 版）", () => {
+  const WARNED = "別の会社として登録する";
+
+  /** 「テスト商事」（てすとしょうじ）を登録しておく */
+  const registerTestShoji = async () =>
+    savedId(await post("/companies", { name: "テスト商事", name_kana: "てすとしょうじ", request_token: "t-first" }));
+
+  it.each([
+    ["同じよみがな", { name: "テスト物産", name_kana: "てすとしょうじ" }],
+    ["同名", { name: "テスト商事", name_kana: "べつのよみ" }],
+    ["同名（全角半角・空白違い）", { name: "テスト　商事", name_kana: "べつのよみ" }],
+    ["同名（半角カナ）", { name: "ﾃｽﾄ商事", name_kana: "べつのよみ" }],
+  ])("%s なら警告し、確認しない限り保存しない。確認すれば2件目を保存する（AC-CO-06）", async (_, form) => {
+    await registerTestShoji();
+    const before = await companyCount();
+
+    const warned = await post("/companies", { ...form, request_token: "t-second" });
+    expect(warned.status).toBe(422);
+    expect(await warned.text()).toContain(WARNED);
+    expect(await companyCount()).toBe(before);
+
+    const id = savedId(await post("/companies", { ...form, request_token: "t-second", confirm_duplicate: "1" }));
+    expect(await companyCount()).toBe((before ?? 0) + 1);
+    expect((await readCompany(id))?.name_kana).toBe(form.name_kana);
+  });
+
+  it("同じ電話番号の会社があれば警告し、確認したときだけ保存する（AC-CO-11）", async () => {
+    // 共通ダミーデータの会社10 が電話番号 0300000010 を持つ
+    const form = { name: "テスト商事", name_kana: "てすとしょうじ", phone: "0300000010", request_token: "t-co-11" };
+    const before = await companyCount();
+
+    const warned = await post("/companies", form);
+    expect(warned.status).toBe(422);
+    const html = await warned.text();
+    expect(html).toContain("同じ電話番号の会社");
+    expect(html).toContain(WARNED);
+    expect(await companyCount()).toBe(before);
+
+    const id = savedId(await post("/companies", { ...form, confirm_duplicate: "1" }));
+    expect((await readCompany(id))?.phone).toBe("0300000010");
+  });
+
+  it("電話番号が空の会社どうしでは警告しない（AC-CO-11）", async () => {
+    // 共通ダミーデータにも電話番号が空の有効な会社がある
+    const { n } = (await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM companies WHERE phone IS NULL AND deleted_at IS NULL",
+    ).first<{ n: number }>()) ?? { n: 0 };
+    expect(n).toBeGreaterThan(0);
+
+    savedId(await post("/companies", { name: "テスト商事", name_kana: "てすとしょうじ", request_token: "t-a" }));
+    savedId(await post("/companies", { name: "べつの会社", name_kana: "べつのかいしゃ", request_token: "t-b" }));
+  });
+});
