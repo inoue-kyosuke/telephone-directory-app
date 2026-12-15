@@ -1,5 +1,4 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
-// まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput, MemoInput, SettingChange } from "../domain/forms.ts";
@@ -24,7 +23,9 @@ import type {
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
+  TargetSummary,
   TransferRow,
+  TransferTarget,
   WriteResult,
 } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
@@ -476,6 +477,49 @@ function updateCompany(
     );
   const activeCheck = db.prepare("SELECT 1 AS ok FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id);
   return updateWithVersion(db, id, update, activeCheck);
+}
+
+/** 論理削除の SET 句（DB設計 3.2）。?N = 削除日時、?M = 削除した人。更新日時は削除日時と同じにし、版を上げる */
+const softDeleteSet = (now: string, user: string) =>
+  `deleted_at = ${now}, updated_at = ${now}, updated_by = ${user}, version = version + 1`;
+
+/** 1行の論理削除（仕様書 5.3、DB設計 3.2）。版を確かめて削除し、更新0件なら有効かどうかで「競合」か「対象なし」を返す */
+function softDelete(
+  db: D1Database,
+  table: "contacts" | "call_memos" | "transfer_targets",
+  id: number,
+  version: number,
+  user: string,
+): Promise<WriteResult> {
+  const update = db
+    .prepare(`UPDATE ${table} SET ${softDeleteSet("?3", "?4")} WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`)
+    .bind(id, version, nowIso(), user);
+  const activeCheck = db.prepare(`SELECT 1 AS ok FROM ${table} WHERE id = ?1 AND deleted_at IS NULL`).bind(id);
+  return updateWithVersion(db, id, update, activeCheck);
+}
+
+/**
+ * 会社の削除（仕様書 5.3、DB設計 6.3）。会社を版を確かめて論理削除し、会社を削除できたときだけ（changes() = 1）
+ * 所属する有効な担当者を同じ削除日時で連動削除する。1回の batch（1トランザクション）で行い、取次設定の行は消さない
+ */
+async function deleteCompany(db: D1Database, id: number, version: number, user: string): Promise<WriteResult> {
+  const now = nowIso();
+  const [deleted, , active] = await db.batch([
+    db
+      .prepare(
+        `UPDATE companies SET ${softDeleteSet("?3", "?4")} WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+      )
+      .bind(id, version, now, user),
+    db
+      .prepare(
+        `UPDATE contacts SET ${softDeleteSet("?2", "?3")}
+         WHERE company_id = ?1 AND deleted_at IS NULL AND changes() = 1`,
+      )
+      .bind(id, now, user),
+    db.prepare("SELECT 1 AS ok FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+  ]);
+  if ((deleted?.meta.changes ?? 0) > 0) return { ok: true, id };
+  return { ok: false, reason: (active?.results.length ?? 0) > 0 ? "conflict" : "notfound" };
 }
 
 /**
@@ -947,17 +991,25 @@ function updateMemo(db: D1Database, id: number, version: number, input: MemoInpu
   return updateWithVersion(db, id, update, activeCheck);
 }
 
-export class NotImplementedError extends Error {
-  constructor(method: string) {
-    super(`D1 版のデータ源の ${method} は未実装です`);
-    this.name = "NotImplementedError";
-  }
-}
+// ---------------------------------------------------------------- 取次先
 
-function notImplemented(method: keyof DataSource) {
-  return async (): Promise<never> => {
-    throw new NotImplementedError(method);
-  };
+/**
+ * 有効な取次先を表示順に、宛先になっている有効で未対処の取次メモの件数と一緒に読む（仕様書 5.3・5.8.2）。
+ * ?1 が NULL なら全件、そうでなければその取次先だけ
+ */
+async function readTargets(db: D1Database, id: number | null): Promise<TargetSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.*,
+         (SELECT COUNT(*) FROM call_memos m
+          WHERE m.addressee_id = t.id AND m.deleted_at IS NULL AND m.handled_at IS NULL) AS unhandled_count
+       FROM transfer_targets t
+       WHERE t.deleted_at IS NULL AND (?1 IS NULL OR t.id = ?1)
+       ORDER BY t.sort_order, t.id`,
+    )
+    .bind(id)
+    .all<TransferTarget & { unhandled_count: number }>();
+  return results.map(({ unhandled_count, ...target }) => ({ target, unhandledCount: unhandled_count }));
 }
 
 export function createD1DataSource(db: D1Database): DataSource {
@@ -988,17 +1040,18 @@ export function createD1DataSource(db: D1Database): DataSource {
     findCompanyDuplicates: (input, excludeId) => findCompanyDuplicates(db, input, excludeId),
     createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
     updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
-    deleteCompany: notImplemented("deleteCompany"),
+    deleteCompany: (id, version, user) => deleteCompany(db, id, version, user),
     getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: (input, excludeId) => findContactDuplicates(db, input, excludeId),
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
-    deleteContact: notImplemented("deleteContact"),
+    deleteContact: (id, version, user) => softDelete(db, "contacts", id, version, user),
     countPreferenceImpact: (companyId, targetId) => countPreferenceImpact(db, companyId, targetId),
     changeTransferSettings: (owner, changes, user) => changeTransferSettings(db, owner, changes, user),
-    listTargets: notImplemented("listTargets"),
-    getTarget: notImplemented("getTarget"),
-    deleteTarget: notImplemented("deleteTarget"),
+    listTargets: () => readTargets(db, null),
+    getTarget: async (id) => (await readTargets(db, id))[0] ?? null,
+    // 取次メモの宛先・取次設定の行は変えない（読むときに取次先の deleted_at で除く。DB設計 3.2・4.3）
+    deleteTarget: (id, version, user) => softDelete(db, "transfer_targets", id, version, user),
     listMemos: (filter, page) => listMemos(db, filter, page),
     listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
     getMemo: (id) => getMemo(db, id),
@@ -1007,6 +1060,6 @@ export function createD1DataSource(db: D1Database): DataSource {
     createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
     updateMemo: (id, version, input, user) => updateMemo(db, id, version, input, user),
     setMemoHandled: (id, version, handled, user) => setMemoHandled(db, id, version, handled, user),
-    deleteMemo: notImplemented("deleteMemo"),
+    deleteMemo: (id, version, user) => softDelete(db, "call_memos", id, version, user),
   };
 }

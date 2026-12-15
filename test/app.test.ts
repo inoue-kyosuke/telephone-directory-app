@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.tsx";
-import { createD1DataSource, NotImplementedError } from "../src/data/d1.ts";
+import { createD1DataSource } from "../src/data/d1.ts";
 import { createMockDataSource } from "../src/data/mock.ts";
 import type { DataSource } from "../src/data/source.ts";
 
@@ -35,13 +35,5 @@ describe("createApp", () => {
     };
     const html = await (await createApp(() => data).request(`${BASE}/`, {}, localEnv)).text();
     expect(html).not.toContain("画面モック");
-  });
-});
-
-describe("D1 版のデータ源", () => {
-  it("未実装のメソッドは「未実装」のエラーを投げる", async () => {
-    const data = createD1DataSource(env.DB);
-    await expect(data.deleteMemo(1, 1, "a@example.test")).rejects.toThrow(NotImplementedError);
-    await expect(data.listTargets()).rejects.toThrow(/未実装/);
   });
 });
