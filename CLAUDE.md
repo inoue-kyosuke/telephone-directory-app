@@ -60,10 +60,10 @@
 
 ### 開発ループ
 
-`ready-for-agent` の Issue を1件ずつ実装して PR を作る手順は `docs/agents/loop.md`。議事録から仕様書を直して親 Issue を作る手順は `docs/agents/issue-writing.md`。人が確認するのは親 Issue と `main` あての PR だけで、子 Issue・子ブランチ・子 PR は Claude に任せる。
+`ready-for-agent` の Issue を1件ずつ実装して PR を作る手順は `docs/agents/loop.md`。議事録から仕様書を直し、ロードマップ Issue・親 Issue を作る手順は `docs/agents/issue-writing.md`。人が確認するのは仕様書の PR・ロードマップ・親 Issue・親ブランチの PR（`auto-merge` なら省略）・`main` あての PR で、子 Issue・子ブランチ・子 PR は Claude に任せる。
 
 - 終了時には Stop hook が `npm run check` を自動で実行し、失敗したら終了を止める
-- `.claude/hooks/guard-gh.mjs` が、`ready-for-agent` を付ける操作と、親ブランチ（`epic/*`）以外あて・CI 未完了の PR のマージを止める。`ready-for-agent` を付けるのと `main` あての PR をマージするのは人
+- `.claude/hooks/guard-gh.mjs` が、`ready-for-agent`・`auto-merge` を付ける操作と、Claude に許していない PR のマージ（`main` あて、`auto-merge` の無い親ブランチの PR、CI 未完了）を止める。`ready-for-agent`・`auto-merge` を付けるのと `main` あての PR をマージするのは人
 
 ### Issue tracker
 

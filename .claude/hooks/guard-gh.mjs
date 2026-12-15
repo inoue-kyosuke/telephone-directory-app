@@ -1,7 +1,10 @@
 // PreToolUse hook（Bash）: gh の操作のうち、人の確認を飛ばせてしまうものを止める（docs/agents/loop.md）
 //
-// - gh pr merge: 向き先が親ブランチ（epic/*）で、CI が成功している PR だけ許す。main あての PR は人がマージする
-// - ready-for-agent ラベルを付ける操作（gh issue create / gh issue edit）: 止める。付けるのは人
+// - gh pr merge: CI が成功していて、次のどちらかに当たる PR だけ許す。main あての PR は必ず人がマージする
+//   - 向き先が親ブランチ（epic/*）: 子 Issue の PR
+//   - 元が親ブランチ（epic/*）で、向き先がまとめ用ブランチ（step1 など）: 親 Issue に ready-for-agent と auto-merge が
+//     両方付いているときだけ（親 Issue は PR 本文の Refs #<番号> と、親 Issue 本文の Branch: の行で確かめる）
+// - ready-for-agent / auto-merge ラベルを付ける操作（gh issue create / gh issue edit）: 止める。付けるのは人
 //
 // 判断できないコマンド（PR が特定できない、gh が失敗する など）は止める側に倒す。
 
@@ -10,6 +13,8 @@ import { readFileSync } from "node:fs";
 
 const PARENT_BRANCH_PREFIX = "epic/";
 const AGENT_LABEL = "ready-for-agent";
+const AUTO_MERGE_LABEL = "auto-merge";
+const HUMAN_ONLY_LABELS = [AGENT_LABEL, AUTO_MERGE_LABEL];
 
 function deny(reason) {
   process.stdout.write(
@@ -88,15 +93,26 @@ function checkMerge(args) {
   }
   let pr;
   try {
-    const viewArgs = ["pr", "view", ...(target ? [target] : []), "--json", "number,baseRefName,statusCheckRollup"];
+    const viewArgs = [
+      "pr",
+      "view",
+      ...(target ? [target] : []),
+      "--json",
+      "number,baseRefName,headRefName,body,statusCheckRollup",
+    ];
     pr = JSON.parse(gh(...viewArgs));
   } catch {
     deny("マージする PR を特定できませんでした。gh pr merge <番号> の形で、PR の番号を指定してください。");
   }
+  if (pr.baseRefName === "main") {
+    deny(`PR #${pr.number} は main あてです。main あての PR は人がマージします。`);
+  }
   if (!pr.baseRefName.startsWith(PARENT_BRANCH_PREFIX)) {
-    deny(
-      `PR #${pr.number} の向き先は ${pr.baseRefName} です。Claude がマージできるのは親ブランチ（${PARENT_BRANCH_PREFIX}*）あての PR だけです。main あての PR は人がマージします。`,
-    );
+    if (!pr.headRefName.startsWith(PARENT_BRANCH_PREFIX) || !parentAllowsAutoMerge(pr)) {
+      deny(
+        `PR #${pr.number}（${pr.headRefName} → ${pr.baseRefName}）は人がマージします。Claude がマージできるのは、親ブランチ（${PARENT_BRANCH_PREFIX}*）あての PR と、親 Issue に ${AUTO_MERGE_LABEL} が付いた親ブランチの PR だけです。`,
+      );
+    }
   }
   const checks = pr.statusCheckRollup ?? [];
   const ok = (c) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? c.state);
@@ -107,6 +123,25 @@ function checkMerge(args) {
   }
 }
 
+/** PR 本文の Refs #<番号> のうち、Branch: が PR の元ブランチと一致し、ready-for-agent と auto-merge が付いた Issue があるか */
+function parentAllowsAutoMerge(pr) {
+  const numbers = [...(pr.body ?? "").matchAll(/Refs\s+#(\d+)/g)].map((m) => m[1]);
+  for (const n of numbers) {
+    let issue;
+    try {
+      issue = JSON.parse(gh("issue", "view", n, "--json", "labels,body"));
+    } catch {
+      continue;
+    }
+    const labels = issue.labels.map((l) => l.name);
+    const branches = [...(issue.body ?? "").matchAll(/^Branch:\s*(\S+)/gm)].map((m) => m[1]);
+    if (labels.includes(AGENT_LABEL) && labels.includes(AUTO_MERGE_LABEL) && branches.includes(pr.headRefName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkLabel(args, flags) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -115,8 +150,11 @@ function checkLabel(args, flags) {
       if (a === f) value = args[i + 1] ?? "";
       else if (a.startsWith(`${f}=`)) value = a.slice(f.length + 1);
     }
-    if (value?.split(",").some((l) => l.trim() === AGENT_LABEL)) {
-      deny(`${AGENT_LABEL} は人が付けるラベルです。Claude が作る Issue には needs-triage を付けてください。`);
+    const label = value?.split(",").find((l) => HUMAN_ONLY_LABELS.includes(l.trim()));
+    if (label) {
+      deny(
+        `${label.trim()} は人が付けるラベルです。Claude が作る親 Issue・ロードマップ Issue には needs-triage を付けてください。`,
+      );
     }
   }
 }
