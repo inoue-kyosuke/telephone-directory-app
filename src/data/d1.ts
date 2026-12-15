@@ -322,21 +322,54 @@ async function createContact(
 }
 
 /**
- * 版を確かめて更新する文と、対象がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
- * 更新件数が0のとき、対象が無い・削除済みなら「対象なし」、有効なら版が違うので「競合」
+ * 版を確かめて更新する文と、対象（と参照先）がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
+ * 更新件数が0のとき、有効でなければ「対象なし」、有効なら版が違うので「競合」
  */
 async function updateWithVersion(
   db: D1Database,
-  table: "companies" | "contacts",
   id: number,
   update: D1PreparedStatement,
+  activeCheck: D1PreparedStatement,
 ): Promise<WriteResult> {
-  const [updated, active] = await db.batch([
-    update,
-    db.prepare(`SELECT 1 AS ok FROM ${table} WHERE id = ?1 AND deleted_at IS NULL`).bind(id),
-  ]);
+  const [updated, active] = await db.batch([update, activeCheck]);
   if ((updated?.meta.changes ?? 0) > 0) return { ok: true, id };
   return { ok: false, reason: (active?.results.length ?? 0) > 0 ? "conflict" : "notfound" };
+}
+
+function updateContact(
+  db: D1Database,
+  id: number,
+  version: number,
+  input: ContactInput,
+  user: string,
+): Promise<WriteResult> {
+  // 所属会社（変更先を含む）が有効なときだけ更新する（DB設計 4.2・7）
+  const activeCompany = (param: string) =>
+    `EXISTS (SELECT 1 FROM companies WHERE id = ${param} AND deleted_at IS NULL)`;
+  const update = db
+    .prepare(
+      `UPDATE contacts
+       SET company_id = ?3, name = ?4, name_kana = ?5, phone = ?6, memo = ?7, name_norm = ?8, kana_norm = ?9,
+           updated_by = ?10, updated_at = ?11, version = version + 1
+       WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL AND ${activeCompany("?3")}`,
+    )
+    .bind(
+      id,
+      version,
+      input.company_id,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      user,
+      nowIso(),
+    );
+  const activeCheck = db
+    .prepare(`SELECT 1 AS ok FROM contacts WHERE id = ?1 AND deleted_at IS NULL AND ${activeCompany("?2")}`)
+    .bind(id, input.company_id);
+  return updateWithVersion(db, id, update, activeCheck);
 }
 
 function updateCompany(
@@ -365,7 +398,8 @@ function updateCompany(
       user,
       nowIso(),
     );
-  return updateWithVersion(db, "companies", id, update);
+  const activeCheck = db.prepare("SELECT 1 AS ok FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id);
+  return updateWithVersion(db, id, update, activeCheck);
 }
 
 export class NotImplementedError extends Error {
@@ -413,7 +447,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: notImplemented("findContactDuplicates"),
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
-    updateContact: notImplemented("updateContact"),
+    updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
     deleteContact: notImplemented("deleteContact"),
     countPreferenceImpact: notImplemented("countPreferenceImpact"),
     changeTransferSettings: notImplemented("changeTransferSettings"),
