@@ -26,6 +26,37 @@ export function transferKeysAfter(html: string, marker: string): ShownSetting[] 
 
 const stripTags = (s: string) => s.replace(/<[^>]*>/g, " ");
 
+const labelOf = (text: string): ShownLabel => {
+  const label = LABELS.find((l) => text.includes(l));
+  if (!label) throw new Error(`状態の表示がありません: ${text}`);
+  return label;
+};
+
+/**
+ * 詳細画面（S-02・S-03）の取次設定の表（<section id="transfer-settings">）を読む。
+ * 会社詳細は会社の設定だけ（contact は null）、担当者詳細は担当者の設定と会社の設定（参照）の両方
+ */
+export function detailSettings(html: string): ShownSetting[] {
+  const start = html.indexOf('id="transfer-settings"');
+  if (start < 0) throw new Error("取次設定の表がありません");
+  const section = html.slice(start, html.indexOf("</section>", start));
+  const isContact = section.includes("担当者の設定");
+  const body = section.slice(section.indexOf("<tbody>"), section.indexOf("</tbody>"));
+  return [...body.matchAll(/<tr>(.*?)<\/tr>/g)].map(([, tr]) => {
+    const target = stripTags(tr?.match(/<th[^>]*>(.*?)<\/th>/)?.[1] ?? "").trim();
+    const cells = [...(tr ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, td]) => stripTags(td ?? ""));
+    // 担当者詳細: 判断・担当者の設定・会社の設定（参照）・最終更新。会社詳細: 会社の設定・最終更新
+    const contactCell = isContact ? (cells[1] ?? "") : null;
+    const companyCell = (isContact ? cells[2] : cells[0]) ?? "";
+    return {
+      target,
+      contact: contactCell === null ? null : labelOf(contactCell),
+      company: labelOf(companyCell),
+      preferred: contactCell?.includes("優先") ? "contact" : companyCell.includes("優先") ? "company" : null,
+    };
+  });
+}
+
 function parseKeys(ul: string): ShownSetting[] {
   return ul
     .split('<li class="rounded-md border-2')

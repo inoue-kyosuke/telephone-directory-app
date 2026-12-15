@@ -105,15 +105,13 @@ describe("Cf-Access-Jwt-Assertion ヘッダなし（AC-AUTH-02）", () => {
 describe("ID/パスワードの入力フォームが無い（AC-AUTH-11）", () => {
   // アプリにログイン UI を持たない（仕様書 2.3、5.1）。全画面の HTML を有効な JWT で取得して確かめる
   // D1 版で表示できる画面
-  const D1_SCREENS = ["/", `/?q=${encodeURIComponent("みらい")}`];
+  const D1_SCREENS = ["/", `/?q=${encodeURIComponent("みらい")}`, "/companies/1", "/contacts/1"];
   // D1 版でまだ実装していない画面は、仮データ版で確かめる
   const SCREENS = [
     "/companies/new",
-    "/companies/1",
     "/companies/1/edit",
     "/companies/1/delete",
     "/contacts/new?company_id=1",
-    "/contacts/1",
     "/contacts/1/edit",
     "/contacts/1/delete",
     "/memos",
