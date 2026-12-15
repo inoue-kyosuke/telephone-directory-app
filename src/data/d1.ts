@@ -1,7 +1,8 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
-import { SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
+import type { CompanyInput } from "../domain/forms.ts";
+import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Company,
   CompanyDetail,
@@ -11,6 +12,7 @@ import type {
   SearchResultPage,
   SettingUpdate,
   TransferRow,
+  WriteResult,
 } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
@@ -200,6 +202,75 @@ async function getContactDetail(db: D1Database, id: number): Promise<ContactDeta
   };
 }
 
+/** 保存する日時（UTC の ISO 8601、秒まで。DB設計 3.1） */
+function nowIso(): string {
+  return new Date().toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+/** 名前の正規化カラム。名前が空（NULL）なら NULL（DB設計 4.1・4.2） */
+const normOrNull = (s: string | null) => (s === null ? null : normalizeText(s));
+
+/**
+ * 取次メモから登録に来たとき、そのメモ1件を登録した相手に紐付ける（仕様書 5.6.1、DB設計 4.5）。
+ * 直前の INSERT で行が増えたとき（changes() = 1）だけ書く。二重送信の2回目ではメモを書き換えない。
+ * 紐付けは担当者か会社のどちらか1つなので、もう片方は NULL にする
+ */
+function linkMemo(
+  db: D1Database,
+  table: "companies" | "contacts",
+  memoId: number,
+  requestToken: string,
+  user: string,
+  now: string,
+): D1PreparedStatement {
+  const [column, other] =
+    table === "companies" ? ["linked_company_id", "linked_contact_id"] : ["linked_contact_id", "linked_company_id"];
+  return db
+    .prepare(
+      `UPDATE call_memos
+       SET ${column} = (SELECT id FROM ${table} WHERE request_token = ?2), ${other} = NULL,
+           updated_by = ?3, updated_at = ?4, version = version + 1
+       WHERE id = ?1 AND deleted_at IS NULL AND changes() = 1`,
+    )
+    .bind(memoId, requestToken, user, now);
+}
+
+async function createCompany(
+  db: D1Database,
+  input: CompanyInput,
+  requestToken: string,
+  linkMemoId: number | null,
+  user: string,
+): Promise<WriteResult> {
+  const now = nowIso();
+  // 同じ request_token の2回目は行を増やさず、1回目の会社を返す（DB設計 4.7）
+  const insert = db
+    .prepare(
+      `INSERT INTO companies
+         (name, name_kana, phone, memo, name_norm, kana_norm, request_token,
+          created_by, created_at, updated_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9)
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      requestToken,
+      user,
+      now,
+    );
+  const link = linkMemoId === null ? [] : [linkMemo(db, "companies", linkMemoId, requestToken, user, now)];
+  const select = db.prepare("SELECT id FROM companies WHERE request_token = ?1").bind(requestToken);
+  const results = await db.batch([insert, ...link, select]);
+  const row = results.at(-1)?.results[0] as { id: number } | undefined;
+  if (!row) throw new Error("登録した会社を読めませんでした");
+  return { ok: true, id: row.id };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -239,7 +310,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     getCompanyDetail: (id) => getCompanyDetail(db, id),
     listCompanyOptions: notImplemented("listCompanyOptions"),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
-    createCompany: notImplemented("createCompany"),
+    createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
     updateCompany: notImplemented("updateCompany"),
     deleteCompany: notImplemented("deleteCompany"),
     getContactDetail: (id) => getContactDetail(db, id),
