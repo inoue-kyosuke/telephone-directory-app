@@ -15,6 +15,7 @@ import type {
   Contact,
   ContactDetail,
   ContactDuplicates,
+  HandledResult,
   LinkedParty,
   MemoDetail,
   MemoFilter,
@@ -819,6 +820,35 @@ async function listMemos(db: D1Database, filter: MemoFilter, page: number): Prom
   return { items: results.map(toMemoListItem), ...result };
 }
 
+/**
+ * 対処済みの切り替え（仕様書 5.6.2、DB設計 4.6）。対処済みにすると対処日時=今・対処者=JWT のメールアドレス、
+ * 未対処に戻すと両方を NULL にし、どちらも版を上げる。版が違えば競合として変えず、どちらでも最新の状態を返す
+ */
+async function setMemoHandled(
+  db: D1Database,
+  id: number,
+  version: number,
+  handled: boolean,
+  user: string,
+): Promise<HandledResult> {
+  const now = nowIso();
+  const [updated, latest] = await db.batch([
+    db
+      .prepare(
+        `UPDATE call_memos
+         SET handled_at = CASE WHEN ?3 = 1 THEN ?4 END, handled_by = CASE WHEN ?3 = 1 THEN ?5 END,
+             updated_by = ?5, updated_at = ?4, version = version + 1
+         WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+      )
+      .bind(id, version, handled ? 1 : 0, now, user),
+    db.prepare(memoListSql("m.id = ?1 AND m.deleted_at IS NULL")).bind(id),
+  ]);
+  const row = latest?.results[0] as MemoListRow | undefined;
+  if (!row) return { ok: false, reason: "notfound", item: null };
+  const item = toMemoListItem(row);
+  return (updated?.meta.changes ?? 0) > 0 ? { ok: true, item } : { ok: false, reason: "conflict", item };
+}
+
 /** 有効な取次先か（?N = 取次先の ID） */
 const activeTarget = (param: string) =>
   `EXISTS (SELECT 1 FROM transfer_targets WHERE id = ${param} AND deleted_at IS NULL)`;
@@ -930,7 +960,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     getCallerPrefill: (kind, id) => getCallerPrefill(db, kind, id),
     createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
     updateMemo: notImplemented("updateMemo"),
-    setMemoHandled: notImplemented("setMemoHandled"),
+    setMemoHandled: (id, version, handled, user) => setMemoHandled(db, id, version, handled, user),
     deleteMemo: notImplemented("deleteMemo"),
   };
 }

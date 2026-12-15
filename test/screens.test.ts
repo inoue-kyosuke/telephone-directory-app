@@ -70,25 +70,8 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 
 // S-04 会社・担当者の登録/編集は D1 版のアプリで確かめる（test/d1-form-screens.test.ts ほか）
 
-// S-05 取次メモ一覧の表示は D1 版のアプリで確かめる（test/d1-memo-list.test.ts）
-describe("S-05 取次メモ一覧", () => {
-  it("対処済みの切り替えは、その行だけを返す（AC-MEMO-12）", async () => {
-    const html = await (
-      await post("/memos/1/handled", { version: "1", handled: "1" }, { user: "kikuchi@example.test", htmx: true })
-    ).text();
-    expect(html).toContain('id="memo-1"');
-    expect(html).toContain("未対処に戻す");
-    expect(html).toContain("kikuchi@example.test");
-  });
-
-  it("切り替えが競合したら、最新の状態とメッセージを出す（AC-CONC-04）", async () => {
-    const html = await (
-      await post("/memos/1/handled", { version: "1", handled: "1" }, { htmx: true, mock: "conflict" })
-    ).text();
-    expect(html).toContain("他の人が先に更新しました");
-    expect(html).toContain("未対処に戻す");
-  });
-});
+// S-05 取次メモ一覧の表示と対処済みの切り替えは D1 版のアプリで確かめる
+// （test/d1-memo-list.test.ts・test/d1-memo-handled.test.ts）
 
 describe("S-06 取次メモの登録/編集", () => {
   it("担当者から作成すると、相手を自動入力して紐付ける", async () => {
