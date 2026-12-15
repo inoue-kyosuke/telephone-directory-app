@@ -35,11 +35,10 @@ function post(path: string, form: Record<string, string>, opts: Opts = {}) {
 
 // S-02 会社詳細・S-03 担当者詳細の表示は D1 版のアプリで確かめる（test/d1-detail.test.ts）
 
+// 取次設定の変更の流れは D1 版のアプリで確かめる（test/d1-transfer-screens.test.ts）。
+// 「案」「方針」の AC（影響人数・競合）は #38・#40 で D1 版に移すまでここで確かめる
 describe("取次設定の変更（S-02・S-03 の中）", () => {
-  it("変更 → 確認 → 確定の順に進み、確認に変更前→変更後と影響人数を出す（AC-RULE-02・AC-RULE-14）", async () => {
-    const edit = await (await get("/companies/30/transfer-settings/edit", { htmx: true })).text();
-    expect(edit).toContain('name="after_2"');
-
+  it("会社設定の変更の確認に影響人数を出す（AC-RULE-14）", async () => {
     const form = {
       before_1: "unset",
       after_1: "unset",
@@ -53,9 +52,6 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
     const confirm = await (await post("/companies/30/transfer-settings/confirm", form, { htmx: true })).text();
     expect(confirm).toContain("次のとおり変更します");
     expect(confirm).toContain("この変更で「優先」の対象が変わる担当者: 2人");
-
-    const saved = await (await post("/companies/30/transfer-settings", form, { htmx: true })).text();
-    expect(saved).toContain("取次設定を変更しました");
   });
 
   it("確認を表示した後に他の人が変えていたら保存しない（AC-CONC-03）", async () => {
@@ -69,13 +65,6 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
       )
     ).text();
     expect(html).toContain("他の人が先に更新しました");
-  });
-
-  it("変更がなければ確認に進まない", async () => {
-    const same = { before_1: "unset", after_1: "unset", before_2: "unset", after_2: "unset" };
-    const unchanged = { ...same, before_3: "unset", after_3: "unset", before_4: "unset", after_4: "unset" };
-    const html = await (await post("/contacts/1/transfer-settings/confirm", unchanged, { htmx: true })).text();
-    expect(html).toContain("変更する取次先がありません");
   });
 });
 

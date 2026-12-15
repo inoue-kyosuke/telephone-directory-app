@@ -152,9 +152,9 @@ export async function readTransferRows(db: D1Database, owners: TransferOwner[]):
   return grouped;
 }
 
-/** 取次設定の行の最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
+/** 取次設定の行の作成・最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
 const settingUpdatesSql = (table: "company_transfer_settings" | "contact_transfer_settings", column: string) => `
-  SELECT s.target_id, s.updated_by, s.updated_at
+  SELECT s.target_id, s.created_by, s.created_at, s.updated_by, s.updated_at
   FROM ${table} s
   JOIN transfer_targets t ON t.id = s.target_id AND t.deleted_at IS NULL
   WHERE s.${column} = ?1

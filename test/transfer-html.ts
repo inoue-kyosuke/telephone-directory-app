@@ -45,7 +45,7 @@ export function detailSettings(html: string): ShownSetting[] {
   return [...body.matchAll(/<tr>(.*?)<\/tr>/g)].map(([, tr]) => {
     const target = stripTags(tr?.match(/<th[^>]*>(.*?)<\/th>/)?.[1] ?? "").trim();
     const cells = [...(tr ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, td]) => stripTags(td ?? ""));
-    // 担当者詳細: 判断・担当者の設定・会社の設定（参照）・最終更新。会社詳細: 会社の設定・最終更新
+    // 担当者詳細: 判断・担当者の設定・会社の設定（参照）・作成・更新。会社詳細: 会社の設定・作成・更新
     const contactCell = isContact ? (cells[1] ?? "") : null;
     const companyCell = (isContact ? cells[2] : cells[0]) ?? "";
     return {
