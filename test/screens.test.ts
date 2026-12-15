@@ -70,75 +70,16 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 
 // S-04 会社・担当者の登録/編集は D1 版のアプリで確かめる（test/d1-form-screens.test.ts ほか）
 
-describe("S-05 取次メモ一覧", () => {
-  it("取次先に対応するユーザーは、宛先=自分・未対処のみで開く（AC-MEMO-21）", async () => {
-    const html = await (await get("/memos", { user: "kikuchi@example.test" })).text();
-    expect(html).toMatch(/<option value="2" selected="">菊地（自分）/);
-    expect(html).not.toContain('宛先: <span class="font-bold">益岡');
-  });
+// S-05 取次メモ一覧の表示と対処済みの切り替えは D1 版のアプリで確かめる
+// （test/d1-memo-list.test.ts・test/d1-memo-handled.test.ts）
 
-  it("0件なら「未対処の取次メモはありません」", async () => {
-    const html = await (await get("/memos", { mock: "empty" })).text();
-    expect(html).toContain("未対処の取次メモはありません");
-  });
-
-  it("対処済みの切り替えは、その行だけを返す（AC-MEMO-12）", async () => {
-    const html = await (
-      await post("/memos/1/handled", { version: "1", handled: "1" }, { user: "kikuchi@example.test", htmx: true })
-    ).text();
-    expect(html).toContain('id="memo-1"');
-    expect(html).toContain("未対処に戻す");
-    expect(html).toContain("kikuchi@example.test");
-  });
-
-  it("切り替えが競合したら、最新の状態とメッセージを出す（AC-CONC-04）", async () => {
-    const html = await (
-      await post("/memos/1/handled", { version: "1", handled: "1" }, { htmx: true, mock: "conflict" })
-    ).text();
-    expect(html).toContain("他の人が先に更新しました");
-    expect(html).toContain("未対処に戻す");
-  });
-});
-
+// S-06 取次メモの登録/編集は D1 版のアプリで確かめる（test/d1-memo-*.test.ts）。
+// 「方針」「案」の AC は #39 で D1 版に移すまでここで確かめる
 describe("S-06 取次メモの登録/編集", () => {
-  it("担当者から作成すると、相手を自動入力して紐付ける", async () => {
-    const html = await (await get("/memos/new?contact_id=1")).text();
-    expect(html).toContain('value="佐藤 美咲"');
-    expect(html).toContain('name="linked_contact_id" value="1"');
-    // 用件は3つだけ（AC-MEMO-04）
-    expect(html.match(/name="purpose"/g)).toHaveLength(3);
-  });
-
   it("電話番号が複数の担当者に一致したら、すべて候補に出す（AC-MEMO-09）", async () => {
     const html = await (await get("/memos/candidates?caller_phone=090-0000-0032", { htmx: true })).text();
     expect(html).toContain("森 正樹");
     expect(html).toContain("池田 理恵");
-  });
-
-  it("候補を選ぶと相手の欄を自動入力に差し替える", async () => {
-    const html = await (await get("/memos/caller-fields?link=contact:32", { htmx: true })).text();
-    expect(html).toContain('value="森 正樹"');
-    expect(html).toContain("紐付けを外す");
-  });
-
-  it("入力エラーなら保存せず、エラーを出す", async () => {
-    const res = await post("/memos", { caller_company_name: "テスト商事", received_at: "2026-11-01 10:00" });
-    expect(res.status).toBe(422);
-    const html = await res.text();
-    expect(html).toContain("用件を選択してください");
-    expect(html).toContain("宛先を選択してください");
-  });
-
-  it("保存したら一覧へ戻る", async () => {
-    const res = await post("/memos", {
-      caller_company_name: "テスト商事",
-      received_at: "2026-11-01 10:00",
-      purpose: "notify",
-      addressee_id: "2",
-      request_token: "t3",
-    });
-    expect(res.status).toBe(303);
-    expect(res.headers.get("Location")).toBe("/memos?done=created");
   });
 
   it("削除済みの取次先が宛先のメモは、その宛先も選択肢に残す（AC-MEMO-37）", async () => {

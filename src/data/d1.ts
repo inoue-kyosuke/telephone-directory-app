@@ -2,15 +2,25 @@
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { displayName } from "../domain/format.ts";
-import type { CompanyInput, ContactInput, SettingChange } from "../domain/forms.ts";
+import type { CompanyInput, ContactInput, MemoInput, SettingChange } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
+  Addressee,
+  CallerCandidate,
+  CallerPrefill,
+  CallMemo,
   Company,
   CompanyDetail,
   CompanyOption,
   Contact,
   ContactDetail,
   ContactDuplicates,
+  HandledResult,
+  LinkedParty,
+  MemoDetail,
+  MemoFilter,
+  MemoListItem,
+  MemoListPage,
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
@@ -568,6 +578,375 @@ async function changeTransferSettings(
   return { ok: false, reason: valid?.ok === 1 ? "conflict" : "notfound" };
 }
 
+// ---------------------------------------------------------------- 取次メモ
+
+/** 宛先の選択肢（仕様書 5.6.2）。有効な取次先を表示順に、includeDeleted なら削除済みをその後ろに */
+async function listAddressees(db: D1Database, includeDeleted: boolean): Promise<Addressee[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, display_name, deleted_at IS NOT NULL AS deleted
+       FROM transfer_targets
+       WHERE ?1 = 1 OR deleted_at IS NULL
+       ORDER BY deleted_at IS NOT NULL, sort_order, id`,
+    )
+    .bind(includeDeleted ? 1 : 0)
+    .all<{ id: number; display_name: string; deleted: number }>();
+  return results.map((r) => ({ id: r.id, display_name: r.display_name, deleted: r.deleted === 1 }));
+}
+
+/** 取次メモの宛先（削除済みの取次先も表示のために読む。DB設計 4.5）。?1 = 取次メモの ID */
+const MEMO_ADDRESSEE_SQL = `
+  SELECT t.id, t.display_name, t.deleted_at IS NOT NULL AS deleted
+  FROM call_memos m JOIN transfer_targets t ON t.id = m.addressee_id
+  WHERE m.id = ?1`;
+
+/** 紐付け先の担当者（と所属会社）。削除済みでも読む（仕様書 5.6.1）。idExpr = 担当者の ID の式 */
+const linkedContactSql = (idExpr: string) => `
+  SELECT ct.id, ct.name, ct.name_kana, ct.deleted_at,
+         co.name AS company_name, co.name_kana AS company_kana
+  FROM contacts ct LEFT JOIN companies co ON co.id = ct.company_id
+  WHERE ct.id = ${idExpr}`;
+
+/** 紐付け先の会社。削除済みでも読む。idExpr = 会社の ID の式 */
+const linkedCompanySql = (idExpr: string) =>
+  `SELECT id, name, name_kana, deleted_at FROM companies WHERE id = ${idExpr}`;
+
+type LinkedContactRow = {
+  id: number;
+  name: string | null;
+  name_kana: string;
+  deleted_at: string | null;
+  company_name: string | null;
+  company_kana: string | null;
+};
+type LinkedCompanyRow = { id: number; name: string | null; name_kana: string; deleted_at: string | null };
+
+/** 担当者の紐付け先の表示: 「氏名（会社名）」 */
+function linkedContact(row: LinkedContactRow): LinkedParty {
+  const company =
+    row.company_kana === null ? "" : `（${displayName({ name: row.company_name, name_kana: row.company_kana })}）`;
+  return { kind: "contact", id: row.id, label: `${displayName(row)}${company}`, deleted: row.deleted_at !== null };
+}
+
+function linkedCompany(row: LinkedCompanyRow): LinkedParty {
+  return { kind: "company", id: row.id, label: displayName(row), deleted: row.deleted_at !== null };
+}
+
+function toAddressee(row: { id: number; display_name: string; deleted: number }): Addressee {
+  return { id: row.id, display_name: row.display_name, deleted: row.deleted === 1 };
+}
+
+/** 有効な取次メモ1件と、その宛先・紐付け先（削除済みの宛先・紐付け先も、そのまま表示する） */
+async function getMemo(db: D1Database, id: number): Promise<MemoDetail | null> {
+  const [memo, addressee, contact, company] = await db.batch([
+    db.prepare("SELECT * FROM call_memos WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db.prepare(MEMO_ADDRESSEE_SQL).bind(id),
+    db.prepare(linkedContactSql("(SELECT linked_contact_id FROM call_memos WHERE id = ?1)")).bind(id),
+    db.prepare(linkedCompanySql("(SELECT linked_company_id FROM call_memos WHERE id = ?1)")).bind(id),
+  ]);
+  const row = memo?.results[0] as CallMemo | undefined;
+  const target = addressee?.results[0] as { id: number; display_name: string; deleted: number } | undefined;
+  if (!row || !target) return null;
+  const contactRow = contact?.results[0] as LinkedContactRow | undefined;
+  const companyRow = company?.results[0] as LinkedCompanyRow | undefined;
+  const linked = contactRow ? linkedContact(contactRow) : companyRow ? linkedCompany(companyRow) : null;
+  return { memo: row, addressee: toAddressee(target), linked };
+}
+
+/** 候補にする有効な担当者（有効な所属会社と一緒に）。条件は cond に書く */
+const candidateContactsSql = (cond: string) => `
+  SELECT ct.id, ct.name, ct.name_kana, ct.phone, co.name AS company_name, co.name_kana AS company_kana
+  FROM contacts ct JOIN companies co ON co.id = ct.company_id AND co.deleted_at IS NULL
+  WHERE ct.deleted_at IS NULL AND ${cond}
+  ORDER BY ct.id`;
+
+const candidateCompaniesSql = (cond: string) => `
+  SELECT id, name, name_kana, phone FROM companies WHERE deleted_at IS NULL AND ${cond} ORDER BY id`;
+
+type CandidateContactRow = {
+  id: number;
+  name: string | null;
+  name_kana: string;
+  phone: string;
+  company_name: string | null;
+  company_kana: string;
+};
+type CandidateCompanyRow = { id: number; name: string | null; name_kana: string; phone: string | null };
+
+/**
+ * 相手の候補（仕様書 6.4 の暫定案）。有効な担当者・会社から、
+ * 1. 電話番号の完全一致 → 2. 氏名と会社名の完全一致 → 3. 会社名の完全一致 の順に、重複なく返す。
+ * 氏名・会社名は正規化して、名前かよみがなと比べる。入力の無い項目（NULL）は一致しない
+ */
+async function findCallerCandidates(
+  db: D1Database,
+  input: { company_name: string | null; name: string | null; phone: string | null },
+): Promise<CallerCandidate[]> {
+  const nameNorm = input.name === null ? null : normalizeText(input.name);
+  const companyNorm = input.company_name === null ? null : normalizeText(input.company_name);
+  const [phoneContacts, phoneCompanies, nameContacts, nameCompanies] = await db.batch([
+    db.prepare(candidateContactsSql("ct.phone = ?1")).bind(input.phone),
+    db.prepare(candidateCompaniesSql("phone = ?1")).bind(input.phone),
+    db
+      .prepare(
+        candidateContactsSql("(ct.name_norm = ?1 OR ct.kana_norm = ?1) AND (co.name_norm = ?2 OR co.kana_norm = ?2)"),
+      )
+      .bind(nameNorm, companyNorm),
+    db.prepare(candidateCompaniesSql("(name_norm = ?1 OR kana_norm = ?1)")).bind(companyNorm),
+  ]);
+
+  const contact = (row: CandidateContactRow, reason: string): CallerCandidate => ({
+    kind: "contact",
+    id: row.id,
+    company_label: displayName({ name: row.company_name, name_kana: row.company_kana }),
+    name_label: displayName(row),
+    phone: row.phone,
+    reason,
+  });
+  const company = (row: CandidateCompanyRow, reason: string): CallerCandidate => ({
+    kind: "company",
+    id: row.id,
+    company_label: displayName(row),
+    name_label: null,
+    phone: row.phone,
+    reason,
+  });
+  const contacts = (r: D1Result | undefined) => (r?.results ?? []) as CandidateContactRow[];
+  const companies = (r: D1Result | undefined) => (r?.results ?? []) as CandidateCompanyRow[];
+
+  const candidates: CallerCandidate[] = [];
+  const seen = new Set<string>();
+  for (const c of [
+    ...contacts(phoneContacts).map((r) => contact(r, "電話番号が一致")),
+    ...companies(phoneCompanies).map((r) => company(r, "電話番号が一致")),
+    ...contacts(nameContacts).map((r) => contact(r, "会社名と氏名が一致")),
+    ...companies(nameCompanies).map((r) => company(r, "会社名が一致")),
+  ]) {
+    const key = `${c.kind}:${c.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(c);
+  }
+  return candidates;
+}
+
+/** 登録済みの相手を選んだときの自動入力（仕様書 5.6.1）。担当者は所属会社も有効なときだけ */
+async function getCallerPrefill(
+  db: D1Database,
+  kind: "contact" | "company",
+  id: number,
+): Promise<CallerPrefill | null> {
+  if (kind === "contact") {
+    const row = await db.prepare(candidateContactsSql("ct.id = ?1")).bind(id).first<CandidateContactRow>();
+    if (!row) return null;
+    const companyName = displayName({ name: row.company_name, name_kana: row.company_kana });
+    return {
+      linked: { kind, id, label: `${displayName(row)}（${companyName}）`, deleted: false },
+      caller_company_name: companyName,
+      caller_name: displayName(row),
+      caller_phone: row.phone,
+    };
+  }
+  const row = await db.prepare(candidateCompaniesSql("id = ?1")).bind(id).first<CandidateCompanyRow>();
+  if (!row) return null;
+  return {
+    linked: { kind, id, label: displayName(row), deleted: false },
+    caller_company_name: displayName(row),
+    caller_name: null,
+    caller_phone: row.phone,
+  };
+}
+
+/** 取次メモ一覧の1ページの件数（仕様書 5.6.2 の本人の方針） */
+const MEMO_PAGE_SIZE = 20;
+
+/** 一覧の行: 取次メモと宛先（削除済みの取次先も表示する） */
+const memoListSql = (where: string, tail = "") => `
+  SELECT m.*, t.display_name AS addressee_name, t.deleted_at IS NOT NULL AS addressee_deleted
+  FROM call_memos m JOIN transfer_targets t ON t.id = m.addressee_id
+  WHERE ${where}
+  ORDER BY m.received_at DESC, m.id DESC ${tail}`;
+
+type MemoListRow = CallMemo & { addressee_name: string; addressee_deleted: number };
+
+function toMemoListItem({ addressee_name, addressee_deleted, ...memo }: MemoListRow): MemoListItem {
+  return {
+    memo,
+    addressee: { id: memo.addressee_id, display_name: addressee_name, deleted: addressee_deleted === 1 },
+  };
+}
+
+/**
+ * 取次メモ一覧（仕様書 5.6.2 の本人の方針）。有効なメモを受電日時の新しい順に20件ずつ。
+ * 宛先・対処・用件は SQL で絞り込む。キーワード（相手情報・伝言・メモ）は表記ゆれをそろえて比べるため、
+ * SQLite では正規化できないので、キーワードがあるときは残りの条件で読んだ行をアプリで絞り込む
+ */
+async function listMemos(db: D1Database, filter: MemoFilter, page: number): Promise<MemoListPage> {
+  const where = `m.deleted_at IS NULL
+    AND (?1 IS NULL OR m.addressee_id = ?1)
+    AND (?2 = 'all' OR (m.handled_at IS NOT NULL) = (?2 = 'handled'))
+    AND (?3 IS NULL OR m.purpose = ?3)`;
+  const params = [filter.addressee === "all" ? null : filter.addressee, filter.handled, filter.purpose];
+  const pageOf = (total: number) => {
+    const totalPages = Math.max(1, Math.ceil(total / MEMO_PAGE_SIZE));
+    return { total, page: Math.min(Math.max(1, page), totalPages), totalPages };
+  };
+
+  const keyword = filter.keyword.trim() === "" ? null : normalizeText(filter.keyword);
+  if (keyword !== null) {
+    const { results } = await db
+      .prepare(memoListSql(where))
+      .bind(...params)
+      .all<MemoListRow>();
+    const hits = results.filter((m) =>
+      [m.caller_company_name, m.caller_name, m.caller_phone, m.message, m.memo].some(
+        (v) => v !== null && normalizeText(v).includes(keyword),
+      ),
+    );
+    const result = pageOf(hits.length);
+    const start = (result.page - 1) * MEMO_PAGE_SIZE;
+    return { items: hits.slice(start, start + MEMO_PAGE_SIZE).map(toMemoListItem), ...result };
+  }
+
+  const count = await db
+    .prepare(`SELECT COUNT(*) AS n FROM call_memos m WHERE ${where}`)
+    .bind(...params)
+    .first<{ n: number }>();
+  const result = pageOf(count?.n ?? 0);
+  const { results } = await db
+    .prepare(memoListSql(where, "LIMIT ?4 OFFSET ?5"))
+    .bind(...params, MEMO_PAGE_SIZE, (result.page - 1) * MEMO_PAGE_SIZE)
+    .all<MemoListRow>();
+  return { items: results.map(toMemoListItem), ...result };
+}
+
+/**
+ * 対処済みの切り替え（仕様書 5.6.2、DB設計 4.6）。対処済みにすると対処日時=今・対処者=JWT のメールアドレス、
+ * 未対処に戻すと両方を NULL にし、どちらも版を上げる。版が違えば競合として変えず、どちらでも最新の状態を返す
+ */
+async function setMemoHandled(
+  db: D1Database,
+  id: number,
+  version: number,
+  handled: boolean,
+  user: string,
+): Promise<HandledResult> {
+  const now = nowIso();
+  const [updated, latest] = await db.batch([
+    db
+      .prepare(
+        `UPDATE call_memos
+         SET handled_at = CASE WHEN ?3 = 1 THEN ?4 END, handled_by = CASE WHEN ?3 = 1 THEN ?5 END,
+             updated_by = ?5, updated_at = ?4, version = version + 1
+         WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+      )
+      .bind(id, version, handled ? 1 : 0, now, user),
+    db.prepare(memoListSql("m.id = ?1 AND m.deleted_at IS NULL")).bind(id),
+  ]);
+  const row = latest?.results[0] as MemoListRow | undefined;
+  if (!row) return { ok: false, reason: "notfound", item: null };
+  const item = toMemoListItem(row);
+  return (updated?.meta.changes ?? 0) > 0 ? { ok: true, item } : { ok: false, reason: "conflict", item };
+}
+
+/** 有効な取次先か（?N = 取次先の ID） */
+const activeTarget = (param: string) =>
+  `EXISTS (SELECT 1 FROM transfer_targets WHERE id = ${param} AND deleted_at IS NULL)`;
+
+/** 有効な担当者か（所属会社も有効か）。?N = 担当者の ID */
+const activeContact = (param: string) => `EXISTS (
+  SELECT 1 FROM contacts ct JOIN companies co ON co.id = ct.company_id
+  WHERE ct.id = ${param} AND ct.deleted_at IS NULL AND co.deleted_at IS NULL)`;
+
+/** 有効な会社か。?N = 会社の ID */
+const activeCompany = (param: string) => `EXISTS (SELECT 1 FROM companies WHERE id = ${param} AND deleted_at IS NULL)`;
+
+/** 紐付け先が無いか、有効か。?N = 担当者・会社の ID */
+const activeLinks = (contactParam: string, companyParam: string) =>
+  `(${contactParam} IS NULL OR ${activeContact(contactParam)})
+   AND (${companyParam} IS NULL OR ${activeCompany(companyParam)})`;
+
+/**
+ * 取次メモの登録（仕様書 5.6.1、DB設計 4.5・4.7）。未対処で作り、作成者（受電者）・更新者は JWT のメールアドレス。
+ * 宛先・紐付け先が有効なときだけ行を増やす（DB設計 7）。同じ request_token の2回目は増やさず、1回目のメモを返す
+ */
+async function createMemo(db: D1Database, input: MemoInput, requestToken: string, user: string): Promise<WriteResult> {
+  const now = nowIso();
+  // 紐付けは担当者か会社のどちらか1つ（担当者を紐付けたら会社は持たない）
+  const linkedCompanyId = input.linked_contact_id === null ? input.linked_company_id : null;
+  const insert = db
+    .prepare(
+      `INSERT INTO call_memos
+         (caller_company_name, caller_name, caller_phone, received_at, purpose, message, memo,
+          addressee_id, linked_contact_id, linked_company_id, request_token,
+          created_by, created_at, updated_by, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?12, ?13
+       WHERE ${activeTarget("?8")} AND ${activeLinks("?9", "?10")}
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.caller_company_name,
+      input.caller_name,
+      input.caller_phone,
+      input.received_at,
+      input.purpose,
+      input.message,
+      input.memo,
+      input.addressee_id,
+      input.linked_contact_id,
+      linkedCompanyId,
+      requestToken,
+      user,
+      now,
+    );
+  const select = db.prepare("SELECT id FROM call_memos WHERE request_token = ?1").bind(requestToken);
+  const [, selected] = await db.batch([insert, select]);
+  const row = selected?.results[0] as { id: number } | undefined;
+  // 行が無いのは、宛先・紐付け先が無い・削除済みで登録しなかったとき
+  return row ? { ok: true, id: row.id } : { ok: false, reason: "notfound" };
+}
+
+/**
+ * 取次メモの編集（仕様書 5.6.2、DB設計 4.5・4.6）。版を確かめて更新し、対処日時・対処者は変えない。
+ * 付け替え先の宛先・紐付け先は有効なものだけ。今の宛先・紐付け先のままなら、削除済みでもそのまま保存できる
+ */
+function updateMemo(db: D1Database, id: number, version: number, input: MemoInput, user: string): Promise<WriteResult> {
+  // 紐付けは担当者か会社のどちらか1つ（担当者を紐付けたら会社は持たない）
+  const linkedCompanyId = input.linked_contact_id === null ? input.linked_company_id : null;
+  // ?1 = メモの ID、?2 = 宛先、?3 = 紐付け（担当者）、?4 = 紐付け（会社）
+  const allowed = `(?2 = m.addressee_id OR ${activeTarget("?2")})
+    AND (?3 IS NULL OR ?3 = m.linked_contact_id OR ${activeContact("?3")})
+    AND (?4 IS NULL OR ?4 = m.linked_company_id OR ${activeCompany("?4")})`;
+  const update = db
+    .prepare(
+      `UPDATE call_memos AS m
+       SET caller_company_name = ?6, caller_name = ?7, caller_phone = ?8, received_at = ?9, purpose = ?10,
+           message = ?11, memo = ?12, addressee_id = ?2, linked_contact_id = ?3, linked_company_id = ?4,
+           updated_by = ?13, updated_at = ?14, version = version + 1
+       WHERE m.id = ?1 AND m.version = ?5 AND m.deleted_at IS NULL AND ${allowed}`,
+    )
+    .bind(
+      id,
+      input.addressee_id,
+      input.linked_contact_id,
+      linkedCompanyId,
+      version,
+      input.caller_company_name,
+      input.caller_name,
+      input.caller_phone,
+      input.received_at,
+      input.purpose,
+      input.message,
+      input.memo,
+      user,
+      nowIso(),
+    );
+  const activeCheck = db
+    .prepare(`SELECT 1 AS ok FROM call_memos AS m WHERE m.id = ?1 AND m.deleted_at IS NULL AND ${allowed}`)
+    .bind(id, input.addressee_id, input.linked_contact_id, linkedCompanyId);
+  return updateWithVersion(db, id, update, activeCheck);
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -620,14 +999,14 @@ export function createD1DataSource(db: D1Database): DataSource {
     listTargets: notImplemented("listTargets"),
     getTarget: notImplemented("getTarget"),
     deleteTarget: notImplemented("deleteTarget"),
-    listMemos: notImplemented("listMemos"),
-    listAddressees: notImplemented("listAddressees"),
-    getMemo: notImplemented("getMemo"),
-    findCallerCandidates: notImplemented("findCallerCandidates"),
-    getCallerPrefill: notImplemented("getCallerPrefill"),
-    createMemo: notImplemented("createMemo"),
-    updateMemo: notImplemented("updateMemo"),
-    setMemoHandled: notImplemented("setMemoHandled"),
+    listMemos: (filter, page) => listMemos(db, filter, page),
+    listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
+    getMemo: (id) => getMemo(db, id),
+    findCallerCandidates: (input) => findCallerCandidates(db, input),
+    getCallerPrefill: (kind, id) => getCallerPrefill(db, kind, id),
+    createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
+    updateMemo: (id, version, input, user) => updateMemo(db, id, version, input, user),
+    setMemoHandled: (id, version, handled, user) => setMemoHandled(db, id, version, handled, user),
     deleteMemo: notImplemented("deleteMemo"),
   };
 }
