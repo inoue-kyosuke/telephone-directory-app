@@ -1,7 +1,8 @@
-# プルリクエスト時: 型チェックとテスト
+# push・プルリクエストのたびに: Lint・Format・型チェック・テスト（仕様書 2.3【決定・第7回】）
 name: CI
 
 on:
+  push:
   pull_request:
   workflow_call:
 

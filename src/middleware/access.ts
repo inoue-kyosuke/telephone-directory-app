@@ -3,10 +3,11 @@
 //
 // - Cf-Access-Jwt-Assertion ヘッダーの JWT を、チームドメインの公開鍵で検証する。
 // - 成功したらメールアドレスを c.var.userEmail に格納する（sub は Zero Trust 組織ごとに変わるため使わない）。
+// - 失敗したら 401 を返し、本文に業務データや画面本文を含めない（仕様書 5.1）。
 // - ACCESS_TEAM_DOMAIN / ACCESS_AUD が未設定なら、検証をスキップせずに拒否する（フェイルクローズ）。
 // - ENVIRONMENT=local かつ localhost へのリクエストのときだけ検証をスキップし、ダミーユーザーとして扱う。
 
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
 import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from "jose";
 import type { AppEnv } from "../types.ts";
@@ -41,6 +42,12 @@ export function normalizeTeamDomain(value: string | undefined): string {
     .replace(/\/+$/, "");
 }
 
+export const UNAUTHORIZED_BODY = "Unauthorized";
+
+function unauthorized(c: Context<AppEnv>) {
+  return c.text(UNAUTHORIZED_BODY, 401);
+}
+
 export function accessAuth(options: AccessOptions = {}): MiddlewareHandler<AppEnv> {
   const getKey = options.getKey ?? getRemoteJwks;
 
@@ -63,9 +70,10 @@ export function accessAuth(options: AccessOptions = {}): MiddlewareHandler<AppEn
       return c.text("Server misconfiguration", 500);
     }
 
+    // ヘッダなし・署名不正・期限切れ・aud 不一致は 401。本文に業務データや画面本文を含めない（仕様書 5.1）
     const token = c.req.header(ACCESS_JWT_HEADER);
     if (!token) {
-      return c.text("Forbidden", 403);
+      return unauthorized(c);
     }
 
     try {
@@ -75,13 +83,14 @@ export function accessAuth(options: AccessOptions = {}): MiddlewareHandler<AppEn
         algorithms: ["RS256"],
       });
       // サービストークンなど、メールアドレスを持たないトークンは受け付けない
+      // （仕様書 5.1 の「案」では 401。AC-AUTH-10 を扱う Issue で決めるまで 403 のまま）
       if (typeof payload.email !== "string" || payload.email === "") {
         return c.text("Forbidden", 403);
       }
       c.set("userEmail", payload.email);
     } catch (err) {
       console.warn("Access JWT verification failed:", err instanceof Error ? err.message : err);
-      return c.text("Forbidden", 403);
+      return unauthorized(c);
     }
 
     return next();

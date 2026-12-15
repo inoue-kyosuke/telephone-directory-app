@@ -2,7 +2,11 @@
 
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import app from "../src/index.tsx";
+import { createApp } from "../src/app.tsx";
+import { mockDataSourceFor } from "../src/data/mock.ts";
+
+// 画面のデータ源は D1 版に切り替えたが、D1 版で未実装の画面は仮データ版で確かめる
+const app = createApp(mockDataSourceFor);
 
 const BASE = "http://localhost:8787";
 const localEnv = (user: string) => ({ ...env, ENVIRONMENT: "local", DEV_USER_EMAIL: user });

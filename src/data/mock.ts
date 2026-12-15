@@ -4,11 +4,13 @@
 // - 書き込み（登録・保存・削除・設定変更）は仮データを変えない。結果（成功・競合・対象なし）だけを返す。
 //   版（version）が違えば競合、削除済み・無い対象なら「対象なし」を返すので、画面の分岐は本実装と同じになる。
 // - 登録の結果の ID は、仮データの同じ種類の先頭の ID を返す（登録後の画面に進むため）。
-// - モック専用の状態切り替え（src/index.tsx）:
+// - モック専用の状態切り替え（mockDataSourceFor）:
 //     empty     … 0件（検索結果・取次メモ一覧・自分宛て未対処）
 //     conflict  … 書き込みがすべて競合になる
 //     notfound  … 詳細・編集の対象が見つからない
 
+import type { Context } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { displayName } from "../domain/format.ts";
 import type { ContactInput, SettingChange } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
@@ -29,6 +31,7 @@ import type {
   TransferTarget,
   WriteResult,
 } from "../domain/types.ts";
+import type { AppEnv } from "../types.ts";
 import { fixtures } from "./fixtures.generated.ts";
 import type { DataSource } from "./source.ts";
 
@@ -43,6 +46,20 @@ export const MOCK_SCENARIO_LABELS: Record<MockScenario, string> = {
 
 export function parseMockScenario(value: string | undefined): MockScenario | null {
   return MOCK_SCENARIOS.find((s) => s === value) ?? null;
+}
+
+/**
+ * createApp に渡す、仮データ版のデータ源の作り方。
+ * モックの状態: ?_mock=empty|conflict|notfound で切り替え、?_mock=off で戻す。フォームの送信にも効くよう Cookie に残す
+ */
+export function mockDataSourceFor(c: Context<AppEnv>): DataSource {
+  const requested = c.req.query("_mock");
+  if (requested !== undefined) {
+    setCookie(c, "_mock", requested === "off" ? "" : requested, { path: "/", httpOnly: true, sameSite: "Lax" });
+  }
+  const scenario = parseMockScenario(requested ?? getCookie(c, "_mock"));
+  c.set("mock", { scenario });
+  return createMockDataSource(scenario);
 }
 
 const MEMO_PAGE_SIZE = 20;
