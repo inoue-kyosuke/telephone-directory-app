@@ -124,6 +124,7 @@ describe("相手の候補と自動入力（D1 版のアプリ）", () => {
     expect(fields).toContain('value="佐藤 美咲"');
     expect(fields).toContain('value="09000000001"');
     expect(fields).toContain('name="linked_contact_id" value="1"');
+    expect(fields).toContain("紐付けを外す");
   });
 
   it("担当者の詳細から作成すると、相手を自動入力して紐付ける", async () => {
