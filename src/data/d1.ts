@@ -1,11 +1,12 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
-import type { CompanyInput } from "../domain/forms.ts";
+import type { CompanyInput, ContactInput } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Company,
   CompanyDetail,
+  CompanyOption,
   Contact,
   ContactDetail,
   SearchCompany,
@@ -271,6 +272,55 @@ async function createCompany(
   return { ok: true, id: row.id };
 }
 
+/** 担当者の所属会社の選択肢: 有効な会社をよみがな順に。会社名があれば「会社名（よみがな）」 */
+async function listCompanyOptions(db: D1Database): Promise<CompanyOption[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, CASE WHEN name IS NULL THEN name_kana ELSE name || '（' || name_kana || '）' END AS label
+       FROM companies WHERE deleted_at IS NULL ORDER BY kana_norm, id`,
+    )
+    .all<CompanyOption>();
+  return results;
+}
+
+async function createContact(
+  db: D1Database,
+  input: ContactInput,
+  requestToken: string,
+  linkMemoId: number | null,
+  user: string,
+): Promise<WriteResult> {
+  const now = nowIso();
+  // 所属会社が有効なときだけ行を増やす（DB設計 4.2・7）。同じ request_token の2回目は増やさない（4.7）
+  const insert = db
+    .prepare(
+      `INSERT INTO contacts
+         (company_id, name, name_kana, phone, memo, name_norm, kana_norm, request_token,
+          created_by, created_at, updated_by, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?9, ?10
+       WHERE EXISTS (SELECT 1 FROM companies WHERE id = ?1 AND deleted_at IS NULL)
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.company_id,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      requestToken,
+      user,
+      now,
+    );
+  const link = linkMemoId === null ? [] : [linkMemo(db, "contacts", linkMemoId, requestToken, user, now)];
+  const select = db.prepare("SELECT id FROM contacts WHERE request_token = ?1").bind(requestToken);
+  const results = await db.batch([insert, ...link, select]);
+  const row = results.at(-1)?.results[0] as { id: number } | undefined;
+  // 行が無いのは、所属会社が無い・削除済みで登録しなかったとき
+  return row ? { ok: true, id: row.id } : { ok: false, reason: "notfound" };
+}
+
 /**
  * 版を確かめて更新する文と、対象がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
  * 更新件数が0のとき、対象が無い・削除済みなら「対象なし」、有効なら版が違うので「競合」
@@ -355,14 +405,14 @@ export function createD1DataSource(db: D1Database): DataSource {
     },
     searchParties: (term, page) => searchParties(db, term, page),
     getCompanyDetail: (id) => getCompanyDetail(db, id),
-    listCompanyOptions: notImplemented("listCompanyOptions"),
+    listCompanyOptions: () => listCompanyOptions(db),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
     createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
     updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
     deleteCompany: notImplemented("deleteCompany"),
     getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: notImplemented("findContactDuplicates"),
-    createContact: notImplemented("createContact"),
+    createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: notImplemented("updateContact"),
     deleteContact: notImplemented("deleteContact"),
     countPreferenceImpact: notImplemented("countPreferenceImpact"),
