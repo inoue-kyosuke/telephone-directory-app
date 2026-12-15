@@ -8,7 +8,7 @@ import { csrf } from "hono/csrf";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import type { DataSource } from "./data/source.ts";
-import { accessAuth } from "./middleware/access.ts";
+import { type AccessOptions, accessAuth } from "./middleware/access.ts";
 import { companies } from "./routes/companies.tsx";
 import { contacts } from "./routes/contacts.tsx";
 import { items } from "./routes/items.tsx";
@@ -20,13 +20,18 @@ import type { AppEnv } from "./types.ts";
 /** リクエストごとに、ルートが使うデータ源を作る */
 export type MakeDataSource = (c: Context<AppEnv>) => DataSource;
 
-export function createApp(makeDataSource: MakeDataSource) {
+export type AppOptions = {
+  /** Access の JWT の検証の設定（テストで公開鍵の取得方法を差し替える） */
+  access?: AccessOptions;
+};
+
+export function createApp(makeDataSource: MakeDataSource, options: AppOptions = {}) {
   const app = new Hono<AppEnv>();
 
   app.use(logger());
   app.use(secureHeaders());
   // すべてのルートで Access の JWT を検証する
-  app.use(accessAuth());
+  app.use(accessAuth(options.access));
   // フォーム POST を同一オリジンからのものに限定する
   app.use(csrf());
   // 業務データの取り出し口
