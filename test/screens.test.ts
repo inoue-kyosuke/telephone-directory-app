@@ -70,18 +70,8 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 
 // S-04 会社・担当者の登録/編集は D1 版のアプリで確かめる（test/d1-form-screens.test.ts ほか）
 
+// S-05 取次メモ一覧の表示は D1 版のアプリで確かめる（test/d1-memo-list.test.ts）
 describe("S-05 取次メモ一覧", () => {
-  it("取次先に対応するユーザーは、宛先=自分・未対処のみで開く（AC-MEMO-21）", async () => {
-    const html = await (await get("/memos", { user: "kikuchi@example.test" })).text();
-    expect(html).toMatch(/<option value="2" selected="">菊地（自分）/);
-    expect(html).not.toContain('宛先: <span class="font-bold">益岡');
-  });
-
-  it("0件なら「未対処の取次メモはありません」", async () => {
-    const html = await (await get("/memos", { mock: "empty" })).text();
-    expect(html).toContain("未対処の取次メモはありません");
-  });
-
   it("対処済みの切り替えは、その行だけを返す（AC-MEMO-12）", async () => {
     const html = await (
       await post("/memos/1/handled", { version: "1", handled: "1" }, { user: "kikuchi@example.test", htmx: true })
