@@ -170,7 +170,7 @@
 | ログイン画面が出ない                                       | Access アプリケーションの宛先（ホスト名）が Worker の URL と一致していない                                          |
 | ログイン後に「アクセス権がない」と表示される               | ポリシーの「メール」に、ログインしたアドレスが入っていない                                                          |
 | ログイン後に 500「Server misconfiguration」                | `wrangler.jsonc` の `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` が空のままデプロイされている                                |
-| ログイン後に 403「Forbidden」                              | AUD タグかチームドメインが違う。`npx wrangler tail` でログを見ると、`unexpected "aud"` などの理由が出る              |
+| ログイン後に 401「Unauthorized」                           | AUD タグかチームドメインが違う。`npx wrangler tail` でログを見ると、`unexpected "aud"` などの理由が出る              |
 
 ## 確認状況
 
