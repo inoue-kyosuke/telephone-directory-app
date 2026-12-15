@@ -853,13 +853,18 @@ async function setMemoHandled(
 const activeTarget = (param: string) =>
   `EXISTS (SELECT 1 FROM transfer_targets WHERE id = ${param} AND deleted_at IS NULL)`;
 
-/** 紐付け先が無いか、有効か（担当者は所属会社も有効か）。?N = 担当者・会社の ID */
-const activeLinks = (contactParam: string, companyParam: string) => `
-  (${contactParam} IS NULL OR EXISTS (
-     SELECT 1 FROM contacts ct JOIN companies co ON co.id = ct.company_id
-     WHERE ct.id = ${contactParam} AND ct.deleted_at IS NULL AND co.deleted_at IS NULL))
-  AND (${companyParam} IS NULL OR EXISTS (
-     SELECT 1 FROM companies WHERE id = ${companyParam} AND deleted_at IS NULL))`;
+/** 有効な担当者か（所属会社も有効か）。?N = 担当者の ID */
+const activeContact = (param: string) => `EXISTS (
+  SELECT 1 FROM contacts ct JOIN companies co ON co.id = ct.company_id
+  WHERE ct.id = ${param} AND ct.deleted_at IS NULL AND co.deleted_at IS NULL)`;
+
+/** 有効な会社か。?N = 会社の ID */
+const activeCompany = (param: string) => `EXISTS (SELECT 1 FROM companies WHERE id = ${param} AND deleted_at IS NULL)`;
+
+/** 紐付け先が無いか、有効か。?N = 担当者・会社の ID */
+const activeLinks = (contactParam: string, companyParam: string) =>
+  `(${contactParam} IS NULL OR ${activeContact(contactParam)})
+   AND (${companyParam} IS NULL OR ${activeCompany(companyParam)})`;
 
 /**
  * 取次メモの登録（仕様書 5.6.1、DB設計 4.5・4.7）。未対処で作り、作成者（受電者）・更新者は JWT のメールアドレス。
@@ -899,6 +904,47 @@ async function createMemo(db: D1Database, input: MemoInput, requestToken: string
   const row = selected?.results[0] as { id: number } | undefined;
   // 行が無いのは、宛先・紐付け先が無い・削除済みで登録しなかったとき
   return row ? { ok: true, id: row.id } : { ok: false, reason: "notfound" };
+}
+
+/**
+ * 取次メモの編集（仕様書 5.6.2、DB設計 4.5・4.6）。版を確かめて更新し、対処日時・対処者は変えない。
+ * 付け替え先の宛先・紐付け先は有効なものだけ。今の宛先・紐付け先のままなら、削除済みでもそのまま保存できる
+ */
+function updateMemo(db: D1Database, id: number, version: number, input: MemoInput, user: string): Promise<WriteResult> {
+  // 紐付けは担当者か会社のどちらか1つ（担当者を紐付けたら会社は持たない）
+  const linkedCompanyId = input.linked_contact_id === null ? input.linked_company_id : null;
+  // ?1 = メモの ID、?2 = 宛先、?3 = 紐付け（担当者）、?4 = 紐付け（会社）
+  const allowed = `(?2 = m.addressee_id OR ${activeTarget("?2")})
+    AND (?3 IS NULL OR ?3 = m.linked_contact_id OR ${activeContact("?3")})
+    AND (?4 IS NULL OR ?4 = m.linked_company_id OR ${activeCompany("?4")})`;
+  const update = db
+    .prepare(
+      `UPDATE call_memos AS m
+       SET caller_company_name = ?6, caller_name = ?7, caller_phone = ?8, received_at = ?9, purpose = ?10,
+           message = ?11, memo = ?12, addressee_id = ?2, linked_contact_id = ?3, linked_company_id = ?4,
+           updated_by = ?13, updated_at = ?14, version = version + 1
+       WHERE m.id = ?1 AND m.version = ?5 AND m.deleted_at IS NULL AND ${allowed}`,
+    )
+    .bind(
+      id,
+      input.addressee_id,
+      input.linked_contact_id,
+      linkedCompanyId,
+      version,
+      input.caller_company_name,
+      input.caller_name,
+      input.caller_phone,
+      input.received_at,
+      input.purpose,
+      input.message,
+      input.memo,
+      user,
+      nowIso(),
+    );
+  const activeCheck = db
+    .prepare(`SELECT 1 AS ok FROM call_memos AS m WHERE m.id = ?1 AND m.deleted_at IS NULL AND ${allowed}`)
+    .bind(id, input.addressee_id, input.linked_contact_id, linkedCompanyId);
+  return updateWithVersion(db, id, update, activeCheck);
 }
 
 export class NotImplementedError extends Error {
@@ -959,7 +1005,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     findCallerCandidates: (input) => findCallerCandidates(db, input),
     getCallerPrefill: (kind, id) => getCallerPrefill(db, kind, id),
     createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
-    updateMemo: notImplemented("updateMemo"),
+    updateMemo: (id, version, input, user) => updateMemo(db, id, version, input, user),
     setMemoHandled: (id, version, handled, user) => setMemoHandled(db, id, version, handled, user),
     deleteMemo: notImplemented("deleteMemo"),
   };
