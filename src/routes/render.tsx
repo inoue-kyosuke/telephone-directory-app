@@ -28,7 +28,7 @@ export async function renderPage(
   const done = c.req.query("done");
   const notice = done && done in DONE_MESSAGES ? DONE_MESSAGES[done as Done] : null;
   return c.html(
-    <Layout title={title} header={header} current={current} notice={notice} mockScenario={c.var.mockScenario}>
+    <Layout title={title} header={header} current={current} notice={notice} mock={c.var.mock}>
       {body}
     </Layout>,
     status,

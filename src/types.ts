@@ -10,9 +10,9 @@ export type AppEnv = {
   Variables: {
     // Access で認証されたユーザーのメールアドレス
     userEmail: string;
-    // 業務データの取り出し口（今は仮データ。本実装で D1 版に差し替える）
+    // 業務データの取り出し口（仮データ版か D1 版。src/app.tsx の createApp に渡す）
     data: DataSource;
-    // 画面モックの状態（本実装で消す）
-    mockScenario: MockScenario | null;
+    // 仮データ版を使っているときの、画面モックの状態。D1 版なら null（仮データ版を消すときに消す）
+    mock: { scenario: MockScenario | null } | null;
   };
 };
