@@ -113,6 +113,69 @@ describe("Cf-Access-Jwt-Assertion ヘッダなし（AC-AUTH-02）", () => {
   });
 });
 
+describe("email クレームの無い有効な JWT（AC-AUTH-10）", () => {
+  const noEmailJwt = () =>
+    new SignJWT({ common_name: "service-token" })
+      .setProtectedHeader({ alg: "RS256", kid: KID })
+      .setIssuer(`https://${TEAM_DOMAIN}`)
+      .setAudience(AUD)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(signingKey);
+
+  const cases: [string, string, Req][] = [
+    ["画面（検索）", "/", {}],
+    ["htmx の部分更新（取次メモの相手の候補）", "/memos/candidates?caller_phone=0300000001", { htmx: true }],
+    [
+      "フォームの送信（会社の登録）",
+      "/companies",
+      { method: "POST", body: { name_kana: "てすと", request_token: "t" } },
+    ],
+  ];
+
+  it.each(cases)("%s は 401 で、業務データも画面本文も含まない", async (_, path, req) => {
+    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM companies").first<{ n: number }>())?.n;
+    const before = await count();
+    const res = await request(d1App(), path, { ...req, token: await noEmailJwt() });
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe(UNAUTHORIZED_BODY);
+    expect(await count()).toBe(before);
+  });
+});
+
+describe("htmx の部分更新が 401 のときの表示（AC-AUTH-12）", () => {
+  // htmx は 2xx 以外の応答で htmx:responseError を出す。全画面の枠（body）でそれを受け、
+  // 401 なら隠しておいたメッセージを出す。検索画面から htmx を使う取次メモ一覧・登録まで同じ枠を使う
+  it.each(["/", `/?q=${encodeURIComponent("みらい")}`, "/memos", "/memos/new", "/companies/1"])(
+    "%s の枠に、401 のときに出すメッセージと、それを出す htmx のハンドラがある",
+    async (path) => {
+      const res = await request(d1App(), path, { token: await validJwt() });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      const body = html.match(/<body[^>]*>/)?.[0] ?? "";
+      const handler = body.match(/hx-on--response-error="([^"]*)"/)?.[1]?.replaceAll("&#39;", "'") ?? "";
+      expect(handler).toContain("event.detail.xhr.status === 401");
+      expect(handler).toContain("getElementById('session-expired')");
+      expect(handler).toContain("hidden = false");
+      // メッセージは最初は隠れている
+      expect(html).toMatch(
+        /<p id="session-expired" role="alert" hidden="" [^>]*>ログインの有効期限が切れました。ページを再読み込みしてください<\/p>/,
+      );
+    },
+  );
+
+  it("htmx の部分更新が JWT の期限切れで 401 を返す（メッセージを出すきっかけ）", async () => {
+    const expired = await new SignJWT({ email: USER })
+      .setProtectedHeader({ alg: "RS256", kid: KID })
+      .setIssuer(`https://${TEAM_DOMAIN}`)
+      .setAudience(AUD)
+      .setExpirationTime(Math.floor(Date.now() / 1000) - 60)
+      .sign(signingKey);
+    const res = await request(d1App(), "/memos/candidates?caller_phone=0300000001", { htmx: true, token: expired });
+    expect(res.status).toBe(401);
+  });
+});
+
 describe("作成者・更新者は JWT のメールアドレス", () => {
   async function registerCompany(body: Record<string, string>) {
     const res = await request(d1App(), "/companies", {

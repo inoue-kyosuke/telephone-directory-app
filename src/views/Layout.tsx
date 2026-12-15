@@ -18,6 +18,12 @@ type Props = {
   children: Child;
 };
 
+/** htmx の部分更新が 401 を返したときに出すメッセージ（仕様書 5.1、Q-24 の暫定案） */
+export const SESSION_EXPIRED_MESSAGE = "ログインの有効期限が切れました。ページを再読み込みしてください";
+const SESSION_EXPIRED_ID = "session-expired";
+// htmx は 2xx 以外の応答を差し替えずに htmx:responseError を出す。body で受けて、401 ならメッセージを出す
+const SHOW_SESSION_EXPIRED = `if (event.detail.xhr.status === 401) { const m = document.getElementById('${SESSION_EXPIRED_ID}'); m.hidden = false; m.scrollIntoView(); }`;
+
 const NAV: { key: NavKey; href: string; label: string }[] = [
   { key: "search", href: "/", label: "検索" },
   { key: "memos", href: "/memos", label: "取次メモ" },
@@ -36,10 +42,18 @@ export function Layout({ title, header, current, notice = null, mock = null, chi
           <link rel="stylesheet" href="/assets/app.css" />
           <script src="/assets/htmx.min.js" defer></script>
         </head>
-        <body class="min-h-screen bg-base-200 text-base-content">
+        <body class="min-h-screen bg-base-200 text-base-content" hx-on--response-error={SHOW_SESSION_EXPIRED}>
           {mock && <MockBanner scenario={mock.scenario} />}
           <AppHeader header={header} current={current} />
           <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+            <p
+              id={SESSION_EXPIRED_ID}
+              role="alert"
+              hidden
+              class="mb-4 rounded-md border border-error bg-base-100 px-4 py-2 font-bold text-error"
+            >
+              {SESSION_EXPIRED_MESSAGE}
+            </p>
             {notice && (
               <p
                 role="status"
