@@ -1,16 +1,21 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
-import { SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
+import { displayName } from "../domain/format.ts";
+import type { CompanyInput, ContactInput } from "../domain/forms.ts";
+import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Company,
   CompanyDetail,
+  CompanyOption,
   Contact,
   ContactDetail,
+  ContactDuplicates,
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
   TransferRow,
+  WriteResult,
 } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
 
@@ -200,6 +205,269 @@ async function getContactDetail(db: D1Database, id: number): Promise<ContactDeta
   };
 }
 
+/** 保存する日時（UTC の ISO 8601、秒まで。DB設計 3.1） */
+function nowIso(): string {
+  return new Date().toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+/** 名前の正規化カラム。名前が空（NULL）なら NULL（DB設計 4.1・4.2） */
+const normOrNull = (s: string | null) => (s === null ? null : normalizeText(s));
+
+/**
+ * 取次メモから登録に来たとき、そのメモ1件を登録した相手に紐付ける（仕様書 5.6.1、DB設計 4.5）。
+ * 直前の INSERT で行が増えたとき（changes() = 1）だけ書く。二重送信の2回目ではメモを書き換えない。
+ * 紐付けは担当者か会社のどちらか1つなので、もう片方は NULL にする
+ */
+function linkMemo(
+  db: D1Database,
+  table: "companies" | "contacts",
+  memoId: number,
+  requestToken: string,
+  user: string,
+  now: string,
+): D1PreparedStatement {
+  const [column, other] =
+    table === "companies" ? ["linked_company_id", "linked_contact_id"] : ["linked_contact_id", "linked_company_id"];
+  return db
+    .prepare(
+      `UPDATE call_memos
+       SET ${column} = (SELECT id FROM ${table} WHERE request_token = ?2), ${other} = NULL,
+           updated_by = ?3, updated_at = ?4, version = version + 1
+       WHERE id = ?1 AND deleted_at IS NULL AND changes() = 1`,
+    )
+    .bind(memoId, requestToken, user, now);
+}
+
+async function createCompany(
+  db: D1Database,
+  input: CompanyInput,
+  requestToken: string,
+  linkMemoId: number | null,
+  user: string,
+): Promise<WriteResult> {
+  const now = nowIso();
+  // 同じ request_token の2回目は行を増やさず、1回目の会社を返す（DB設計 4.7）
+  const insert = db
+    .prepare(
+      `INSERT INTO companies
+         (name, name_kana, phone, memo, name_norm, kana_norm, request_token,
+          created_by, created_at, updated_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9)
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      requestToken,
+      user,
+      now,
+    );
+  const link = linkMemoId === null ? [] : [linkMemo(db, "companies", linkMemoId, requestToken, user, now)];
+  const select = db.prepare("SELECT id FROM companies WHERE request_token = ?1").bind(requestToken);
+  const results = await db.batch([insert, ...link, select]);
+  const row = results.at(-1)?.results[0] as { id: number } | undefined;
+  if (!row) throw new Error("登録した会社を読めませんでした");
+  return { ok: true, id: row.id };
+}
+
+/** 担当者の所属会社の選択肢: 有効な会社をよみがな順に。会社名があれば「会社名（よみがな）」 */
+async function listCompanyOptions(db: D1Database): Promise<CompanyOption[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, CASE WHEN name IS NULL THEN name_kana ELSE name || '（' || name_kana || '）' END AS label
+       FROM companies WHERE deleted_at IS NULL ORDER BY kana_norm, id`,
+    )
+    .all<CompanyOption>();
+  return results;
+}
+
+async function createContact(
+  db: D1Database,
+  input: ContactInput,
+  requestToken: string,
+  linkMemoId: number | null,
+  user: string,
+): Promise<WriteResult> {
+  const now = nowIso();
+  // 所属会社が有効なときだけ行を増やす（DB設計 4.2・7）。同じ request_token の2回目は増やさない（4.7）
+  const insert = db
+    .prepare(
+      `INSERT INTO contacts
+         (company_id, name, name_kana, phone, memo, name_norm, kana_norm, request_token,
+          created_by, created_at, updated_by, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?9, ?10
+       WHERE EXISTS (SELECT 1 FROM companies WHERE id = ?1 AND deleted_at IS NULL)
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.company_id,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      requestToken,
+      user,
+      now,
+    );
+  const link = linkMemoId === null ? [] : [linkMemo(db, "contacts", linkMemoId, requestToken, user, now)];
+  const select = db.prepare("SELECT id FROM contacts WHERE request_token = ?1").bind(requestToken);
+  const results = await db.batch([insert, ...link, select]);
+  const row = results.at(-1)?.results[0] as { id: number } | undefined;
+  // 行が無いのは、所属会社が無い・削除済みで登録しなかったとき
+  return row ? { ok: true, id: row.id } : { ok: false, reason: "notfound" };
+}
+
+/**
+ * 会社の重複の警告（仕様書 5.2.1、DB設計 4.1）。有効な会社（編集中の会社を除く）と比べ、
+ * 正規化した会社名（空でないとき）かよみがなが同じなら1つ、電話番号（空でないとき）が同じならもう1つ警告する
+ */
+async function findCompanyDuplicates(db: D1Database, input: CompanyInput, excludeId: number | null): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT name, name_kana,
+         COALESCE(name_norm = ?1, 0) AS name_hit,
+         kana_norm = ?2              AS kana_hit,
+         COALESCE(phone = ?3, 0)     AS phone_hit
+       FROM companies
+       WHERE deleted_at IS NULL AND (?4 IS NULL OR id <> ?4)
+         AND (name_norm = ?1 OR kana_norm = ?2 OR phone = ?3)
+       ORDER BY id`,
+    )
+    .bind(normOrNull(input.name), normalizeText(input.name_kana), input.phone, excludeId)
+    .all<{ name: string | null; name_kana: string; name_hit: number; kana_hit: number; phone_hit: number }>();
+
+  const warnings: string[] = [];
+  for (const c of results) {
+    if (c.name_hit === 1) warnings.push(`同じ会社名の会社「${displayName(c)}」が登録されています`);
+    else if (c.kana_hit === 1) warnings.push(`同じよみがなの会社「${displayName(c)}」が登録されています`);
+    if (c.phone_hit === 1) warnings.push(`同じ電話番号の会社「${displayName(c)}」が登録されています`);
+  }
+  return warnings;
+}
+
+/**
+ * 担当者の重複（仕様書 5.2.2、DB設計 4.2）。有効な担当者（編集中の担当者を除く）のうち、
+ * 同じ会社で（正規化した氏名かよみがなが同じ）かつ電話番号が同じなら登録不可、電話番号が同じ担当者がいれば警告
+ */
+async function findContactDuplicates(
+  db: D1Database,
+  input: ContactInput,
+  excludeId: number | null,
+): Promise<ContactDuplicates> {
+  const { results } = await db
+    .prepare(
+      `SELECT ct.name, ct.name_kana, co.name AS company_name, co.name_kana AS company_kana,
+         ct.company_id = ?1 AND (COALESCE(ct.name_norm = ?2, 0) OR ct.kana_norm = ?3) AS blocks
+       FROM contacts ct
+       LEFT JOIN companies co ON co.id = ct.company_id
+       WHERE ct.deleted_at IS NULL AND (?5 IS NULL OR ct.id <> ?5) AND ct.phone = ?4
+       ORDER BY ct.id`,
+    )
+    .bind(input.company_id, normOrNull(input.name), normalizeText(input.name_kana), input.phone, excludeId)
+    .all<{
+      name: string | null;
+      name_kana: string;
+      company_name: string | null;
+      company_kana: string | null;
+      blocks: number;
+    }>();
+
+  const warnings = results.map((c) => {
+    const company =
+      c.company_kana === null ? "" : `（${displayName({ name: c.company_name, name_kana: c.company_kana })}）`;
+    return `同じ電話番号の担当者「${displayName(c)}${company}」が登録されています`;
+  });
+  const blocked = results.some((c) => c.blocks === 1) ? "同じ会社に同じ氏名・電話番号の担当者が登録済みです" : null;
+  return { blocked, warnings };
+}
+
+/**
+ * 版を確かめて更新する文と、対象（と参照先）がまだ有効かを読む文を1回の batch で実行し、結果を返す（DB設計 3.1・7）。
+ * 更新件数が0のとき、有効でなければ「対象なし」、有効なら版が違うので「競合」
+ */
+async function updateWithVersion(
+  db: D1Database,
+  id: number,
+  update: D1PreparedStatement,
+  activeCheck: D1PreparedStatement,
+): Promise<WriteResult> {
+  const [updated, active] = await db.batch([update, activeCheck]);
+  if ((updated?.meta.changes ?? 0) > 0) return { ok: true, id };
+  return { ok: false, reason: (active?.results.length ?? 0) > 0 ? "conflict" : "notfound" };
+}
+
+function updateContact(
+  db: D1Database,
+  id: number,
+  version: number,
+  input: ContactInput,
+  user: string,
+): Promise<WriteResult> {
+  // 所属会社（変更先を含む）が有効なときだけ更新する（DB設計 4.2・7）
+  const activeCompany = (param: string) =>
+    `EXISTS (SELECT 1 FROM companies WHERE id = ${param} AND deleted_at IS NULL)`;
+  const update = db
+    .prepare(
+      `UPDATE contacts
+       SET company_id = ?3, name = ?4, name_kana = ?5, phone = ?6, memo = ?7, name_norm = ?8, kana_norm = ?9,
+           updated_by = ?10, updated_at = ?11, version = version + 1
+       WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL AND ${activeCompany("?3")}`,
+    )
+    .bind(
+      id,
+      version,
+      input.company_id,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      user,
+      nowIso(),
+    );
+  const activeCheck = db
+    .prepare(`SELECT 1 AS ok FROM contacts WHERE id = ?1 AND deleted_at IS NULL AND ${activeCompany("?2")}`)
+    .bind(id, input.company_id);
+  return updateWithVersion(db, id, update, activeCheck);
+}
+
+function updateCompany(
+  db: D1Database,
+  id: number,
+  version: number,
+  input: CompanyInput,
+  user: string,
+): Promise<WriteResult> {
+  const update = db
+    .prepare(
+      `UPDATE companies
+       SET name = ?3, name_kana = ?4, phone = ?5, memo = ?6, name_norm = ?7, kana_norm = ?8,
+           updated_by = ?9, updated_at = ?10, version = version + 1
+       WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+    )
+    .bind(
+      id,
+      version,
+      input.name,
+      input.name_kana,
+      input.phone,
+      input.memo,
+      normOrNull(input.name),
+      normalizeText(input.name_kana),
+      user,
+      nowIso(),
+    );
+  const activeCheck = db.prepare("SELECT 1 AS ok FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id);
+  return updateWithVersion(db, id, update, activeCheck);
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -237,15 +505,15 @@ export function createD1DataSource(db: D1Database): DataSource {
     },
     searchParties: (term, page) => searchParties(db, term, page),
     getCompanyDetail: (id) => getCompanyDetail(db, id),
-    listCompanyOptions: notImplemented("listCompanyOptions"),
-    findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
-    createCompany: notImplemented("createCompany"),
-    updateCompany: notImplemented("updateCompany"),
+    listCompanyOptions: () => listCompanyOptions(db),
+    findCompanyDuplicates: (input, excludeId) => findCompanyDuplicates(db, input, excludeId),
+    createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
+    updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
     deleteCompany: notImplemented("deleteCompany"),
     getContactDetail: (id) => getContactDetail(db, id),
-    findContactDuplicates: notImplemented("findContactDuplicates"),
-    createContact: notImplemented("createContact"),
-    updateContact: notImplemented("updateContact"),
+    findContactDuplicates: (input, excludeId) => findContactDuplicates(db, input, excludeId),
+    createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
+    updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
     deleteContact: notImplemented("deleteContact"),
     countPreferenceImpact: notImplemented("countPreferenceImpact"),
     changeTransferSettings: notImplemented("changeTransferSettings"),

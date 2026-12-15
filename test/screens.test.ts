@@ -79,57 +79,7 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
   });
 });
 
-describe("S-04 会社・担当者の登録/編集", () => {
-  it("該当なしから来たら検索語を引き継ぐ", async () => {
-    const html = await (await get(`/companies/new?q=${encodeURIComponent("ないない")}`)).text();
-    expect(html).toContain('value="ないない"');
-  });
-
-  it("入力エラーは項目の近くに出し、入力値を保持する（AC-CO-02）", async () => {
-    const res = await post("/companies", { name: "テスト商事", name_kana: "", request_token: "t1" });
-    expect(res.status).toBe(422);
-    const html = await res.text();
-    expect(html).toContain("よみがなを入力してください");
-    expect(html).toContain('value="テスト商事"');
-  });
-
-  it("重複は警告し、「別の会社として登録する」を確認したら保存する（AC-CO-06）", async () => {
-    const form = { name: "株式会社みらい求人", name_kana: "みらいきゅうじん", request_token: "t2" };
-    const warned = await post("/companies", form);
-    expect(await warned.text()).toContain("別の会社として登録する");
-    const saved = await post("/companies", { ...form, confirm_duplicate: "1" });
-    expect(saved.status).toBe(303);
-    expect(saved.headers.get("Location")).toMatch(/^\/companies\/\d+\?done=created$/);
-  });
-
-  it("同じ会社に同じ氏名・電話番号の担当者は登録しない（AC-CT-09）", async () => {
-    const html = await (
-      await post("/contacts", { company_id: "1", name: "佐藤美咲", name_kana: "さとう みさき", phone: "09000000001" })
-    ).text();
-    expect(html).toContain("同じ会社に同じ氏名・電話番号の担当者が登録済みです");
-  });
-
-  it("所属会社を変えるときは変更前後の会社名を確認する（AC-CT-13）", async () => {
-    const html = await (
-      await post("/contacts/1", {
-        version: "1",
-        company_id: "2",
-        name: "佐藤 美咲",
-        name_kana: "さとう みさき",
-        phone: "09000000001",
-      })
-    ).text();
-    expect(html).toContain("所属会社の変更を確認");
-    expect(html).toContain("株式会社みらい求人");
-    expect(html).toContain("株式会社ひかりキャリア");
-  });
-
-  it("編集画面を開いた後に他の人が更新していたら保存しない（AC-CONC-01）", async () => {
-    const res = await post("/companies/1", { version: "1", name_kana: "みらいきゅうじん" }, { mock: "conflict" });
-    expect(res.status).toBe(409);
-    expect(await res.text()).toContain("他の人が先に更新しました。画面を読み込み直してください");
-  });
-});
+// S-04 会社・担当者の登録/編集は D1 版のアプリで確かめる（test/d1-form-screens.test.ts ほか）
 
 describe("S-05 取次メモ一覧", () => {
   it("取次先に対応するユーザーは、宛先=自分・未対処のみで開く（AC-MEMO-21）", async () => {
