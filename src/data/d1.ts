@@ -5,12 +5,16 @@ import { displayName } from "../domain/format.ts";
 import type { CompanyInput, ContactInput, SettingChange } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
+  Addressee,
+  CallMemo,
   Company,
   CompanyDetail,
   CompanyOption,
   Contact,
   ContactDetail,
   ContactDuplicates,
+  LinkedParty,
+  MemoDetail,
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
@@ -568,6 +572,81 @@ async function changeTransferSettings(
   return { ok: false, reason: valid?.ok === 1 ? "conflict" : "notfound" };
 }
 
+// ---------------------------------------------------------------- 取次メモ
+
+/** 宛先の選択肢（仕様書 5.6.2）。有効な取次先を表示順に、includeDeleted なら削除済みをその後ろに */
+async function listAddressees(db: D1Database, includeDeleted: boolean): Promise<Addressee[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, display_name, deleted_at IS NOT NULL AS deleted
+       FROM transfer_targets
+       WHERE ?1 = 1 OR deleted_at IS NULL
+       ORDER BY deleted_at IS NOT NULL, sort_order, id`,
+    )
+    .bind(includeDeleted ? 1 : 0)
+    .all<{ id: number; display_name: string; deleted: number }>();
+  return results.map((r) => ({ id: r.id, display_name: r.display_name, deleted: r.deleted === 1 }));
+}
+
+/** 取次メモの宛先（削除済みの取次先も表示のために読む。DB設計 4.5）。?1 = 取次メモの ID */
+const MEMO_ADDRESSEE_SQL = `
+  SELECT t.id, t.display_name, t.deleted_at IS NOT NULL AS deleted
+  FROM call_memos m JOIN transfer_targets t ON t.id = m.addressee_id
+  WHERE m.id = ?1`;
+
+/** 紐付け先の担当者（と所属会社）。削除済みでも読む（仕様書 5.6.1）。idExpr = 担当者の ID の式 */
+const linkedContactSql = (idExpr: string) => `
+  SELECT ct.id, ct.name, ct.name_kana, ct.deleted_at,
+         co.name AS company_name, co.name_kana AS company_kana
+  FROM contacts ct LEFT JOIN companies co ON co.id = ct.company_id
+  WHERE ct.id = ${idExpr}`;
+
+/** 紐付け先の会社。削除済みでも読む。idExpr = 会社の ID の式 */
+const linkedCompanySql = (idExpr: string) =>
+  `SELECT id, name, name_kana, deleted_at FROM companies WHERE id = ${idExpr}`;
+
+type LinkedContactRow = {
+  id: number;
+  name: string | null;
+  name_kana: string;
+  deleted_at: string | null;
+  company_name: string | null;
+  company_kana: string | null;
+};
+type LinkedCompanyRow = { id: number; name: string | null; name_kana: string; deleted_at: string | null };
+
+/** 担当者の紐付け先の表示: 「氏名（会社名）」 */
+function linkedContact(row: LinkedContactRow): LinkedParty {
+  const company =
+    row.company_kana === null ? "" : `（${displayName({ name: row.company_name, name_kana: row.company_kana })}）`;
+  return { kind: "contact", id: row.id, label: `${displayName(row)}${company}`, deleted: row.deleted_at !== null };
+}
+
+function linkedCompany(row: LinkedCompanyRow): LinkedParty {
+  return { kind: "company", id: row.id, label: displayName(row), deleted: row.deleted_at !== null };
+}
+
+function toAddressee(row: { id: number; display_name: string; deleted: number }): Addressee {
+  return { id: row.id, display_name: row.display_name, deleted: row.deleted === 1 };
+}
+
+/** 有効な取次メモ1件と、その宛先・紐付け先（削除済みの宛先・紐付け先も、そのまま表示する） */
+async function getMemo(db: D1Database, id: number): Promise<MemoDetail | null> {
+  const [memo, addressee, contact, company] = await db.batch([
+    db.prepare("SELECT * FROM call_memos WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    db.prepare(MEMO_ADDRESSEE_SQL).bind(id),
+    db.prepare(linkedContactSql("(SELECT linked_contact_id FROM call_memos WHERE id = ?1)")).bind(id),
+    db.prepare(linkedCompanySql("(SELECT linked_company_id FROM call_memos WHERE id = ?1)")).bind(id),
+  ]);
+  const row = memo?.results[0] as CallMemo | undefined;
+  const target = addressee?.results[0] as { id: number; display_name: string; deleted: number } | undefined;
+  if (!row || !target) return null;
+  const contactRow = contact?.results[0] as LinkedContactRow | undefined;
+  const companyRow = company?.results[0] as LinkedCompanyRow | undefined;
+  const linked = contactRow ? linkedContact(contactRow) : companyRow ? linkedCompany(companyRow) : null;
+  return { memo: row, addressee: toAddressee(target), linked };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -621,8 +700,8 @@ export function createD1DataSource(db: D1Database): DataSource {
     getTarget: notImplemented("getTarget"),
     deleteTarget: notImplemented("deleteTarget"),
     listMemos: notImplemented("listMemos"),
-    listAddressees: notImplemented("listAddressees"),
-    getMemo: notImplemented("getMemo"),
+    listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
+    getMemo: (id) => getMemo(db, id),
     findCallerCandidates: notImplemented("findCallerCandidates"),
     getCallerPrefill: notImplemented("getCallerPrefill"),
     createMemo: notImplemented("createMemo"),
