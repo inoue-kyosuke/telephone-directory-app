@@ -17,6 +17,9 @@ import type {
   ContactDuplicates,
   LinkedParty,
   MemoDetail,
+  MemoFilter,
+  MemoListItem,
+  MemoListPage,
   SearchCompany,
   SearchResultPage,
   SettingUpdate,
@@ -753,6 +756,69 @@ async function getCallerPrefill(
   };
 }
 
+/** 取次メモ一覧の1ページの件数（仕様書 5.6.2 の本人の方針） */
+const MEMO_PAGE_SIZE = 20;
+
+/** 一覧の行: 取次メモと宛先（削除済みの取次先も表示する） */
+const memoListSql = (where: string, tail = "") => `
+  SELECT m.*, t.display_name AS addressee_name, t.deleted_at IS NOT NULL AS addressee_deleted
+  FROM call_memos m JOIN transfer_targets t ON t.id = m.addressee_id
+  WHERE ${where}
+  ORDER BY m.received_at DESC, m.id DESC ${tail}`;
+
+type MemoListRow = CallMemo & { addressee_name: string; addressee_deleted: number };
+
+function toMemoListItem({ addressee_name, addressee_deleted, ...memo }: MemoListRow): MemoListItem {
+  return {
+    memo,
+    addressee: { id: memo.addressee_id, display_name: addressee_name, deleted: addressee_deleted === 1 },
+  };
+}
+
+/**
+ * 取次メモ一覧（仕様書 5.6.2 の本人の方針）。有効なメモを受電日時の新しい順に20件ずつ。
+ * 宛先・対処・用件は SQL で絞り込む。キーワード（相手情報・伝言・メモ）は表記ゆれをそろえて比べるため、
+ * SQLite では正規化できないので、キーワードがあるときは残りの条件で読んだ行をアプリで絞り込む
+ */
+async function listMemos(db: D1Database, filter: MemoFilter, page: number): Promise<MemoListPage> {
+  const where = `m.deleted_at IS NULL
+    AND (?1 IS NULL OR m.addressee_id = ?1)
+    AND (?2 = 'all' OR (m.handled_at IS NOT NULL) = (?2 = 'handled'))
+    AND (?3 IS NULL OR m.purpose = ?3)`;
+  const params = [filter.addressee === "all" ? null : filter.addressee, filter.handled, filter.purpose];
+  const pageOf = (total: number) => {
+    const totalPages = Math.max(1, Math.ceil(total / MEMO_PAGE_SIZE));
+    return { total, page: Math.min(Math.max(1, page), totalPages), totalPages };
+  };
+
+  const keyword = filter.keyword.trim() === "" ? null : normalizeText(filter.keyword);
+  if (keyword !== null) {
+    const { results } = await db
+      .prepare(memoListSql(where))
+      .bind(...params)
+      .all<MemoListRow>();
+    const hits = results.filter((m) =>
+      [m.caller_company_name, m.caller_name, m.caller_phone, m.message, m.memo].some(
+        (v) => v !== null && normalizeText(v).includes(keyword),
+      ),
+    );
+    const result = pageOf(hits.length);
+    const start = (result.page - 1) * MEMO_PAGE_SIZE;
+    return { items: hits.slice(start, start + MEMO_PAGE_SIZE).map(toMemoListItem), ...result };
+  }
+
+  const count = await db
+    .prepare(`SELECT COUNT(*) AS n FROM call_memos m WHERE ${where}`)
+    .bind(...params)
+    .first<{ n: number }>();
+  const result = pageOf(count?.n ?? 0);
+  const { results } = await db
+    .prepare(memoListSql(where, "LIMIT ?4 OFFSET ?5"))
+    .bind(...params, MEMO_PAGE_SIZE, (result.page - 1) * MEMO_PAGE_SIZE)
+    .all<MemoListRow>();
+  return { items: results.map(toMemoListItem), ...result };
+}
+
 /** 有効な取次先か（?N = 取次先の ID） */
 const activeTarget = (param: string) =>
   `EXISTS (SELECT 1 FROM transfer_targets WHERE id = ${param} AND deleted_at IS NULL)`;
@@ -857,7 +923,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     listTargets: notImplemented("listTargets"),
     getTarget: notImplemented("getTarget"),
     deleteTarget: notImplemented("deleteTarget"),
-    listMemos: notImplemented("listMemos"),
+    listMemos: (filter, page) => listMemos(db, filter, page),
     listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
     getMemo: (id) => getMemo(db, id),
     findCallerCandidates: (input) => findCallerCandidates(db, input),
