@@ -31,6 +31,23 @@ describe("createApp", () => {
   });
 });
 
+describe("テンプレートの CRUD サンプル（items）を消した", () => {
+  const app = createApp((c) => createD1DataSource(c.env.DB));
+
+  it.each([
+    ["GET", "/items"],
+    ["POST", "/items"],
+    ["POST", "/items/1/delete"],
+  ])("%s %s は 404", async (method, path) => {
+    const res = await app.request(
+      `${BASE}${path}`,
+      { method, headers: { Origin: BASE }, body: method === "POST" ? new URLSearchParams({ title: "x" }) : undefined },
+      localEnv,
+    );
+    expect(res.status).toBe(404);
+  });
+});
+
 describe("仮データ版（画面モック）を消した（仕様書 9.0）", () => {
   const app = createApp((c) => createD1DataSource(c.env.DB));
   const get = (path: string, headers: Record<string, string> = {}) =>

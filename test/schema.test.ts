@@ -42,6 +42,22 @@ describe("共通テーブル定義", () => {
     );
   });
 
+  it("テンプレートの CRUD サンプルの items テーブルは無い（migrations/0003 で削除）", async () => {
+    const { results } = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'",
+    ).all<{ name: string }>();
+    expect(results.map((r) => r.name).sort()).toEqual(
+      [
+        "call_memos",
+        "companies",
+        "company_transfer_settings",
+        "contact_transfer_settings",
+        "contacts",
+        "transfer_targets",
+      ].sort(),
+    );
+  });
+
   it("取次先の初期4名が並び順どおりに入っている", async () => {
     const { results } = await env.DB.prepare(
       "SELECT display_name FROM transfer_targets WHERE deleted_at IS NULL ORDER BY sort_order",
