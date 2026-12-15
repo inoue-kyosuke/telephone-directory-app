@@ -1,7 +1,6 @@
 ---
 name: 実装タスク（子 Issue）
-about: Claude Code が開発ループ（docs/agents/loop.md）で実装する、1つの PR で終わる作業
-labels: needs-triage
+about: 1つの PR で終わる作業。承認された親 Issue の子として Claude が作るか、単発の Issue として使う
 ---
 
 Parent: #<親 Issue の番号>（親が無ければこの行を消す）

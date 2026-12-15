@@ -3,13 +3,14 @@
 勉強会で決まったことを、実装できる Issue にするまでの手順。実装の手順は `loop.md`。
 
 仕様の正は仕様書（`docs/spec-step1.md`）と DB設計（`docs/db-design-step1.md`）で、議事録は決定の経緯を残すもの（CLAUDE.md）。
-そのため、**議事録から直接 Issue は作らない**。先に仕様書を直して人に確認してもらい、直した仕様書から Issue を作る。
+そのため、**議事録から直接 Issue は作らない**。先に仕様書を直して人に確認してもらい、直した仕様書から親 Issue を作る。
+子 Issue はここでは作らない。親 Issue が承認されてから、実装の最初に Claude が作る（`loop.md`）。
 
 ```
 1. 議事録を読み、決定事項を抜き出す
 2. 仕様書・DB設計を直す PR を作る                → 人が確認して main にマージ
-3. 直した仕様書から、親 Issue と子 Issue を作る  → 人が確認して ready-for-agent を付ける
-（ここから loop.md）
+3. 直した仕様書から、親 Issue を作る            → 人が確認して ready-for-agent を付ける
+（ここから loop.md。子 Issue は Claude が作る）
 ```
 
 ## 1. 議事録を読む
@@ -33,23 +34,25 @@
    - 読み取りに迷った点
 6. ここでいったん終える。**マージは人がする**（main あての PR は Claude がマージできない）
 
-## 3. Issue を作る
+## 3. 親 Issue を作る
 
-仕様書の PR が main にマージされてから行う。
+仕様書の PR が main にマージされてから行う。人が確認するのはこの親 Issue だけなので、**何を作るかを親 Issue に全部書く**。子 Issue の本文は人が見ない前提で書く。
 
 1. **重なりを確かめる**: `gh issue list --state open --search "<キーワード>"` で、同じ内容の Issue が無いか見る
-2. **親 Issue を作る**: テンプレートは `.github/ISSUE_TEMPLATE/epic.md`。「AC の対応表」に、直した節の AC を全部並べる（扱わない AC も理由を書いて載せる）。「未決事項」に案・保留を書く
-3. **子 Issue を作る**: テンプレートは `.github/ISSUE_TEMPLATE/agent-task.md`。本文の先頭に `Parent: #<親>`、依存があれば `Blocked by: #<番号>`
-4. **親 Issue を仕上げる**: 子 Issue の番号を、親 Issue の「子 Issue」と「AC の対応表」に書き込む（`gh issue edit <親> --body-file …`）
-5. **報告する**: 親 Issue の URL、子 Issue の一覧、迷った点を伝えて終える
+2. **親 Issue を作る**: テンプレートは `.github/ISSUE_TEMPLATE/epic.md`。次を書く
+   - **範囲・範囲外**
+   - **AC の対応表**: 直した節の AC を全部並べ、扱うか、扱わないならその理由を書く
+   - **子 Issue への分け方の予定**: 実装する順に、子 Issue のタイトル・担当する AC・依存（どれの後か）を並べる
+   - **未決事項**: 案・保留
+3. **報告する**: 親 Issue の URL と、迷った点を伝えて終える
 
 Issue は `gh issue create --title "…" --label needs-triage --body-file <ファイル>` で作る。本文はテンプレートの見出しに沿って書く（テンプレートの先頭の `---` で囲んだ部分は本文に入れない）。
 
 ### 守ること
 
-- **`ready-for-agent` は付けない。** 付けるのは人。Claude が作る Issue はすべて `needs-triage` にする（`.claude/hooks/guard-gh.mjs` でも止めている）
-- **「決定」の AC だけを子 Issue の受け入れ条件にする。** 「案」は子 Issue にせず、親 Issue の「未決事項」に書く
-- **根拠を書く。** 受け入れ条件の各行に、AC の ID か仕様書・DB設計の節番号を付ける。仕様書に無い要件を足さない
-- **1回に作るのは親 Issue 1つと、子 Issue 10件まで。** それより多くなりそうなら、親 Issue を分けることを人に提案する
-- **子 Issue は1つの PR で終わる大きさにする**（目安: 変更ファイル10個以内）。並べる順番は実装する順にし、依存は `Blocked by` で書く
+- **`ready-for-agent` は付けない。** 付けるのは人。親 Issue は `needs-triage` で作る（`.claude/hooks/guard-gh.mjs` でも止めている）
+- **「決定」の AC だけを扱う AC にする。** 「案」は「未決事項」に書く
+- **根拠を書く。** AC の対応表の各行に、AC の ID か仕様書・DB設計の節番号を付ける。仕様書に無い要件を足さない
+- **親 Issue 1つにつき、子 Issue は10件まで。** それより多くなりそうなら、親 Issue を分けることを人に提案する。人が確認するのは最後の main あての PR だけなので、小さいほどずれたときのやり直しが小さい
+- **子 Issue は1つの PR で終わる大きさで予定する**（目安: 変更ファイル10個以内）
 - 仕様書・DB設計・議事録の食い違いを見つけたら、Issue を作らずに人に聞く
