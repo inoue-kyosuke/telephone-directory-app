@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTPayload, type JWTVerifyGetKey, SignJWT } from "jose";
 import { beforeAll, describe, expect, it, type Mock, vi } from "vitest";
-import { ACCESS_JWT_HEADER, accessAuth, DEFAULT_DEV_USER_EMAIL } from "../src/middleware/access.ts";
+import { ACCESS_JWT_HEADER, accessAuth, DEFAULT_DEV_USER_EMAIL, UNAUTHORIZED_BODY } from "../src/middleware/access.ts";
 import type { AppEnv } from "../src/types.ts";
 
 const TEAM_DOMAIN = "example-team.cloudflareaccess.com";
@@ -55,6 +55,12 @@ async function request(env: TestEnv, token?: string, url = "https://app.example.
   return createApp().request(url, { headers }, env);
 }
 
+/** 401 で、本文は決まった短い文言だけ（ルートの応答＝ユーザーのメールアドレスなどを含まない）（仕様書 5.1） */
+async function expectUnauthorized(res: Response) {
+  expect(res.status).toBe(401);
+  expect(await res.text()).toBe(UNAUTHORIZED_BODY);
+}
+
 describe("accessAuth", () => {
   it("正常系: 正しい JWT ならメールアドレスを Context に格納する", async () => {
     const res = await request(configured, await sign({ email: "alice@example.com", sub: "user-id" }));
@@ -68,12 +74,12 @@ describe("accessAuth", () => {
     expect(res.status).toBe(200);
   });
 
-  it("署名不正: 別の鍵で署名された JWT は 403", async () => {
+  it("署名不正: 別の鍵で署名された JWT は 401", async () => {
     const res = await request(configured, await sign({ email: "alice@example.com" }, { key: otherKey }));
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
-  it("改ざん: ペイロードを書き換えた JWT は 403", async () => {
+  it("改ざん: ペイロードを書き換えた JWT は 401（AC-AUTH-03）", async () => {
     const token = await sign({ email: "alice@example.com" });
     const [header, , signature] = token.split(".");
     const forged = btoa(JSON.stringify({ email: "mallory@example.com", aud: AUD, iss: `https://${TEAM_DOMAIN}` }))
@@ -81,36 +87,37 @@ describe("accessAuth", () => {
       .replace(/\+/g, "-")
       .replace(/\//g, "_");
     const res = await request(configured, `${header}.${forged}.${signature}`);
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
-  it("aud 不一致は 403", async () => {
+  it("aud 不一致は 401（AC-AUTH-05）", async () => {
     const res = await request(configured, await sign({ email: "alice@example.com" }, { aud: "other-aud" }));
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
-  it("iss 不一致は 403", async () => {
+  it("iss 不一致は 401", async () => {
     const res = await request(
       configured,
       await sign({ email: "alice@example.com" }, { iss: "https://other-team.cloudflareaccess.com" }),
     );
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
-  it("有効期限切れは 403", async () => {
+  it("有効期限切れは 401（AC-AUTH-04）", async () => {
     const expired = Math.floor(Date.now() / 1000) - 60;
     const res = await request(configured, await sign({ email: "alice@example.com" }, { exp: expired }));
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
+  // AC-AUTH-10（「案」: 401）は #40 で扱う。それまでは今の 403 のまま
   it("メールアドレスを含まない JWT（サービストークン等）は 403", async () => {
     const res = await request(configured, await sign({ common_name: "service-token" }));
     expect(res.status).toBe(403);
   });
 
-  it("ヘッダーなしは 403", async () => {
+  it("ヘッダーなしは 401 で、本文はアプリの応答を含まない（AC-AUTH-02）", async () => {
     const res = await request(configured);
-    expect(res.status).toBe(403);
+    await expectUnauthorized(res);
   });
 
   describe("設定値なし（フェイルクローズ）", () => {
