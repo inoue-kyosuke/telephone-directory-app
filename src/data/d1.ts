@@ -6,6 +6,8 @@ import type { CompanyInput, ContactInput, SettingChange } from "../domain/forms.
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Addressee,
+  CallerCandidate,
+  CallerPrefill,
   CallMemo,
   Company,
   CompanyDetail,
@@ -647,6 +649,110 @@ async function getMemo(db: D1Database, id: number): Promise<MemoDetail | null> {
   return { memo: row, addressee: toAddressee(target), linked };
 }
 
+/** 候補にする有効な担当者（有効な所属会社と一緒に）。条件は cond に書く */
+const candidateContactsSql = (cond: string) => `
+  SELECT ct.id, ct.name, ct.name_kana, ct.phone, co.name AS company_name, co.name_kana AS company_kana
+  FROM contacts ct JOIN companies co ON co.id = ct.company_id AND co.deleted_at IS NULL
+  WHERE ct.deleted_at IS NULL AND ${cond}
+  ORDER BY ct.id`;
+
+const candidateCompaniesSql = (cond: string) => `
+  SELECT id, name, name_kana, phone FROM companies WHERE deleted_at IS NULL AND ${cond} ORDER BY id`;
+
+type CandidateContactRow = {
+  id: number;
+  name: string | null;
+  name_kana: string;
+  phone: string;
+  company_name: string | null;
+  company_kana: string;
+};
+type CandidateCompanyRow = { id: number; name: string | null; name_kana: string; phone: string | null };
+
+/**
+ * 相手の候補（仕様書 6.4 の暫定案）。有効な担当者・会社から、
+ * 1. 電話番号の完全一致 → 2. 氏名と会社名の完全一致 → 3. 会社名の完全一致 の順に、重複なく返す。
+ * 氏名・会社名は正規化して、名前かよみがなと比べる。入力の無い項目（NULL）は一致しない
+ */
+async function findCallerCandidates(
+  db: D1Database,
+  input: { company_name: string | null; name: string | null; phone: string | null },
+): Promise<CallerCandidate[]> {
+  const nameNorm = input.name === null ? null : normalizeText(input.name);
+  const companyNorm = input.company_name === null ? null : normalizeText(input.company_name);
+  const [phoneContacts, phoneCompanies, nameContacts, nameCompanies] = await db.batch([
+    db.prepare(candidateContactsSql("ct.phone = ?1")).bind(input.phone),
+    db.prepare(candidateCompaniesSql("phone = ?1")).bind(input.phone),
+    db
+      .prepare(
+        candidateContactsSql("(ct.name_norm = ?1 OR ct.kana_norm = ?1) AND (co.name_norm = ?2 OR co.kana_norm = ?2)"),
+      )
+      .bind(nameNorm, companyNorm),
+    db.prepare(candidateCompaniesSql("(name_norm = ?1 OR kana_norm = ?1)")).bind(companyNorm),
+  ]);
+
+  const contact = (row: CandidateContactRow, reason: string): CallerCandidate => ({
+    kind: "contact",
+    id: row.id,
+    company_label: displayName({ name: row.company_name, name_kana: row.company_kana }),
+    name_label: displayName(row),
+    phone: row.phone,
+    reason,
+  });
+  const company = (row: CandidateCompanyRow, reason: string): CallerCandidate => ({
+    kind: "company",
+    id: row.id,
+    company_label: displayName(row),
+    name_label: null,
+    phone: row.phone,
+    reason,
+  });
+  const contacts = (r: D1Result | undefined) => (r?.results ?? []) as CandidateContactRow[];
+  const companies = (r: D1Result | undefined) => (r?.results ?? []) as CandidateCompanyRow[];
+
+  const candidates: CallerCandidate[] = [];
+  const seen = new Set<string>();
+  for (const c of [
+    ...contacts(phoneContacts).map((r) => contact(r, "電話番号が一致")),
+    ...companies(phoneCompanies).map((r) => company(r, "電話番号が一致")),
+    ...contacts(nameContacts).map((r) => contact(r, "会社名と氏名が一致")),
+    ...companies(nameCompanies).map((r) => company(r, "会社名が一致")),
+  ]) {
+    const key = `${c.kind}:${c.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(c);
+  }
+  return candidates;
+}
+
+/** 登録済みの相手を選んだときの自動入力（仕様書 5.6.1）。担当者は所属会社も有効なときだけ */
+async function getCallerPrefill(
+  db: D1Database,
+  kind: "contact" | "company",
+  id: number,
+): Promise<CallerPrefill | null> {
+  if (kind === "contact") {
+    const row = await db.prepare(candidateContactsSql("ct.id = ?1")).bind(id).first<CandidateContactRow>();
+    if (!row) return null;
+    const companyName = displayName({ name: row.company_name, name_kana: row.company_kana });
+    return {
+      linked: { kind, id, label: `${displayName(row)}（${companyName}）`, deleted: false },
+      caller_company_name: companyName,
+      caller_name: displayName(row),
+      caller_phone: row.phone,
+    };
+  }
+  const row = await db.prepare(candidateCompaniesSql("id = ?1")).bind(id).first<CandidateCompanyRow>();
+  if (!row) return null;
+  return {
+    linked: { kind, id, label: displayName(row), deleted: false },
+    caller_company_name: displayName(row),
+    caller_name: null,
+    caller_phone: row.phone,
+  };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -702,8 +808,8 @@ export function createD1DataSource(db: D1Database): DataSource {
     listMemos: notImplemented("listMemos"),
     listAddressees: (includeDeleted) => listAddressees(db, includeDeleted),
     getMemo: (id) => getMemo(db, id),
-    findCallerCandidates: notImplemented("findCallerCandidates"),
-    getCallerPrefill: notImplemented("getCallerPrefill"),
+    findCallerCandidates: (input) => findCallerCandidates(db, input),
+    getCallerPrefill: (kind, id) => getCallerPrefill(db, kind, id),
     createMemo: notImplemented("createMemo"),
     updateMemo: notImplemented("updateMemo"),
     setMemoHandled: notImplemented("setMemoHandled"),
