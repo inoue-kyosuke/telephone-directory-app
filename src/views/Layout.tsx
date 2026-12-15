@@ -13,8 +13,8 @@ type Props = {
   current: NavKey | null;
   /** 保存・削除の後のお知らせ */
   notice?: string | null;
-  /** 画面モックの状態（本実装で消す） */
-  mockScenario?: MockScenario | null;
+  /** 仮データ版のときの画面モックの状態。D1 版なら null（仮データ版を消すときに消す） */
+  mock?: { scenario: MockScenario | null } | null;
   children: Child;
 };
 
@@ -24,7 +24,7 @@ const NAV: { key: NavKey; href: string; label: string }[] = [
   { key: "targets", href: "/targets", label: "取次先" },
 ];
 
-export function Layout({ title, header, current, notice = null, mockScenario = null, children }: Props) {
+export function Layout({ title, header, current, notice = null, mock = null, children }: Props) {
   return (
     <>
       {raw("<!DOCTYPE html>")}
@@ -37,7 +37,7 @@ export function Layout({ title, header, current, notice = null, mockScenario = n
           <script src="/assets/htmx.min.js" defer></script>
         </head>
         <body class="min-h-screen bg-base-200 text-base-content">
-          <MockBanner scenario={mockScenario} />
+          {mock && <MockBanner scenario={mock.scenario} />}
           <AppHeader header={header} current={current} />
           <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
             {notice && (
