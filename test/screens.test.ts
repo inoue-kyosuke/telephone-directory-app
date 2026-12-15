@@ -58,17 +58,8 @@ describe("取次設定の変更（S-02・S-03 の中）", () => {
 // （test/d1-memo-list.test.ts・test/d1-memo-handled.test.ts）
 
 // S-06 取次メモの登録/編集は D1 版のアプリで確かめる（test/d1-memo-*.test.ts）。
-// 「方針」「案」の AC は #39 で D1 版に移すまでここで確かめる
-// 相手の候補（AC-MEMO-09）は test/d1-memo-link.test.ts
-describe("S-06 取次メモの登録/編集", () => {
-  it("削除済みの取次先が宛先のメモは、その宛先も選択肢に残す（AC-MEMO-37）", async () => {
-    const list = await (await get("/memos?addressee=5&handled=all")).text();
-    const id = list.match(/id="memo-(\d+)"/)?.[1];
-    expect(id).toBeDefined();
-    const html = await (await get(`/memos/${id}/edit`)).text();
-    expect(html).toContain("佐野（削除済み）");
-  });
-});
+// 相手の候補（AC-MEMO-09）は test/d1-memo-link.test.ts、
+// 削除済みの取次先が宛先のメモ（AC-MEMO-37）は test/d1-memo-deleted-addressee.test.ts
 
 describe("S-07 削除の確認", () => {
   it("会社の削除は、所属する担当者の人数を出し、会社名の入力を求める（AC-DEL-01・AC-DEL-14）", async () => {
