@@ -16,9 +16,28 @@ function notImplemented(method: keyof DataSource) {
   };
 }
 
-export function createD1DataSource(_db: D1Database): DataSource {
+export function createD1DataSource(db: D1Database): DataSource {
   return {
-    getHeader: notImplemented("getHeader"),
+    // DB設計 6.2。自分宛ての判定は email の大文字・小文字を区別せず、削除済みの取次先は除く（4.3）
+    async getHeader(userEmail) {
+      const me = await db
+        .prepare("SELECT id, display_name FROM transfer_targets WHERE email = ? COLLATE NOCASE AND deleted_at IS NULL")
+        .bind(userEmail)
+        .first<{ id: number; display_name: string }>();
+      if (!me) return { userEmail, myTarget: null, myUnhandledCount: null };
+
+      const row = await db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM call_memos WHERE addressee_id = ? AND deleted_at IS NULL AND handled_at IS NULL",
+        )
+        .bind(me.id)
+        .first<{ n: number }>();
+      return {
+        userEmail,
+        myTarget: { id: me.id, display_name: me.display_name },
+        myUnhandledCount: row?.n ?? 0,
+      };
+    },
     searchParties: notImplemented("searchParties"),
     getCompanyDetail: notImplemented("getCompanyDetail"),
     listCompanyOptions: notImplemented("listCompanyOptions"),
