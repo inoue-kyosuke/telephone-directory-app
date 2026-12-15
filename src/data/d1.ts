@@ -1,8 +1,103 @@
 // D1 版の DataSource: DB設計（docs/db-design-step1.md）の SQL で D1 を読み書きする
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
-import type { TransferRow } from "../domain/types.ts";
+import { SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
+import type { Company, Contact, SearchCompany, SearchResultPage, TransferRow } from "../domain/types.ts";
 import type { DataSource } from "./source.ts";
+
+/** LIKE の % _ \ を文字として扱うためのエスケープ（ESCAPE '\' と組で使う） */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * 検索の照合（仕様書 5.5、DB設計 4.1）。?1 = 数字の検索語、?2 = 正規化した検索語の LIKE パターン（使わない方は NULL）。
+ * 電話番号は数字の部分一致、名前・よみがなは正規化カラムの部分一致
+ */
+const matchSql = (alias: string) =>
+  `((?1 IS NOT NULL AND ${alias}.phone LIKE '%' || ?1 || '%')
+    OR (?2 IS NOT NULL AND (${alias}.name_norm LIKE ?2 ESCAPE '\\' OR ${alias}.kana_norm LIKE ?2 ESCAPE '\\')))`;
+
+/** 会社の検索。会社そのものがヒットしたか、有効な担当者がヒットした有効な会社を、並び順（仕様書 5.5）で返す */
+const SEARCH_COMPANIES_SQL = `
+  SELECT
+    c.id,
+    COALESCE(${matchSql("c")}, 0) AS company_hit,
+    COALESCE(c.phone = ?1, 0)
+      OR EXISTS (SELECT 1 FROM contacts x WHERE x.company_id = c.id AND x.deleted_at IS NULL AND x.phone = ?1)
+      AS phone_matched
+  FROM companies c
+  WHERE c.deleted_at IS NULL
+    AND (${matchSql("c")}
+      OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = c.id AND ct.deleted_at IS NULL AND ${matchSql("ct")}))
+  ORDER BY phone_matched DESC, c.kana_norm, c.id`;
+
+/** 表示する会社（?3 = 会社 ID の JSON 配列）の有効な担当者と、それぞれがヒットしたか */
+const SEARCH_CONTACTS_SQL = `
+  SELECT ct.*, COALESCE(${matchSql("ct")}, 0) AS contact_hit
+  FROM contacts ct
+  WHERE ct.deleted_at IS NULL AND ct.company_id IN (SELECT value FROM json_each(?3))
+  ORDER BY ct.kana_norm, ct.id`;
+
+async function searchParties(db: D1Database, term: SearchTerm, page: number): Promise<SearchResultPage> {
+  const digits = term.kind === "digits" ? term.digits : null;
+  const pattern = term.kind === "text" ? `%${escapeLike(term.text)}%` : null;
+
+  const { results: hits } = await db
+    .prepare(SEARCH_COMPANIES_SQL)
+    .bind(digits, pattern)
+    .all<{ id: number; company_hit: number; phone_matched: number }>();
+
+  const totalPages = Math.max(1, Math.ceil(hits.length / SEARCH_PAGE_SIZE));
+  const current = Math.min(Math.max(1, page), totalPages);
+  const pageHits = hits.slice((current - 1) * SEARCH_PAGE_SIZE, current * SEARCH_PAGE_SIZE);
+  const result = { totalCompanies: hits.length, page: current, totalPages };
+  if (pageHits.length === 0) return { companies: [], ...result };
+
+  const ids = JSON.stringify(pageHits.map((h) => h.id));
+  const [companies, contacts] = await db.batch([
+    db.prepare("SELECT * FROM companies WHERE id IN (SELECT value FROM json_each(?1))").bind(ids),
+    db.prepare(SEARCH_CONTACTS_SQL).bind(digits, pattern, ids),
+  ]);
+  const companyById = new Map(((companies?.results ?? []) as Company[]).map((c) => [c.id, c]));
+  const membersOf = new Map<number, { contact: Contact; hit: boolean }[]>();
+  for (const { contact_hit, ...contact } of (contacts?.results ?? []) as (Contact & { contact_hit: number })[]) {
+    const list = membersOf.get(contact.company_id) ?? [];
+    list.push({ contact, hit: contact_hit === 1 });
+    membersOf.set(contact.company_id, list);
+  }
+
+  // 会社がヒットしたら担当者を全員、担当者だけがヒットしたらその担当者だけを出す（仕様書 5.5）
+  const shown = pageHits.map((h) => {
+    const members = membersOf.get(h.id) ?? [];
+    const contacts = h.company_hit === 1 ? members : members.filter((m) => m.hit);
+    return { hit: h, members, contacts: contacts.map((m) => m.contact) };
+  });
+
+  // 取次設定は、会社単位と表示する担当者の分を1回で読む
+  const owners = shown.flatMap(({ hit, contacts }) => [
+    { companyId: hit.id, contactId: null },
+    ...contacts.map((ct) => ({ companyId: hit.id, contactId: ct.id })),
+  ]);
+  const transfer = await readTransferRows(db, owners);
+  let next = 0;
+  const take = () => transfer[next++] ?? [];
+
+  return {
+    companies: shown.map(({ hit, members, contacts }): SearchCompany => {
+      const company = companyById.get(hit.id);
+      if (!company) throw new Error(`会社 ${hit.id} を読めませんでした`);
+      return {
+        company,
+        phoneMatched: hit.phone_matched === 1,
+        companyTransfer: take(),
+        contacts: contacts.map((contact) => ({ contact, transfer: take() })),
+        showingAllContacts: contacts.length === members.length,
+      };
+    }),
+    ...result,
+  };
+}
 
 /** 取次設定を読む対象。会社だけを特定したときは contactId を null にする */
 export type TransferOwner = { companyId: number; contactId: number | null };
@@ -78,7 +173,7 @@ export function createD1DataSource(db: D1Database): DataSource {
         myUnhandledCount: row?.n ?? 0,
       };
     },
-    searchParties: notImplemented("searchParties"),
+    searchParties: (term, page) => searchParties(db, term, page),
     getCompanyDetail: notImplemented("getCompanyDetail"),
     listCompanyOptions: notImplemented("listCompanyOptions"),
     findCompanyDuplicates: notImplemented("findCompanyDuplicates"),
