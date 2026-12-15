@@ -176,6 +176,51 @@ describe("htmx の部分更新が 401 のときの表示（AC-AUTH-12）", () =>
   });
 });
 
+describe("画面を経由しない送信元（AC-AUTH-13）", () => {
+  const countMemos = async () =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM call_memos").first<{ n: number }>())?.n ?? 0;
+  const memo = {
+    caller_company_name: "テスト商事",
+    caller_name: "山田 太郎",
+    caller_phone: "0300000001",
+    received_at: "2026-11-05 09:30",
+    purpose: "callback",
+    addressee_id: "2",
+  };
+
+  async function postMemo(headers: Record<string, string>, token: string) {
+    return d1App().request(
+      `${BASE}/memos`,
+      {
+        method: "POST",
+        headers: { ...headers, [ACCESS_JWT_HEADER]: await validJwt() },
+        body: new URLSearchParams({ ...memo, request_token: token }),
+      },
+      productionEnv,
+    );
+  }
+
+  const cases: [string, Record<string, string>][] = [
+    ["別オリジンの Origin", { Origin: "https://evil.example.test" }],
+    ["Sec-Fetch-Site が cross-site", { "Sec-Fetch-Site": "cross-site" }],
+    ["Origin なし", {}],
+  ];
+
+  it.each(cases)("有効な JWT でも、%s の取次メモ登録の POST は 403 で、取次メモが増えない", async (_, headers) => {
+    const before = await countMemos();
+    const res = await postMemo(headers, "t-csrf");
+    expect(res.status).toBe(403);
+    expect(await countMemos()).toBe(before);
+  });
+
+  it("アプリの画面からの送信（同じオリジン）なら保存される", async () => {
+    const before = await countMemos();
+    const res = await postMemo({ Origin: BASE, "Sec-Fetch-Site": "same-origin" }, "t-same-origin");
+    expect(res.status).toBe(303);
+    expect(await countMemos()).toBe(before + 1);
+  });
+});
+
 describe("作成者・更新者は JWT のメールアドレス", () => {
   async function registerCompany(body: Record<string, string>) {
     const res = await request(d1App(), "/companies", {
