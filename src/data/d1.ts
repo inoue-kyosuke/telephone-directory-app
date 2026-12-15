@@ -2,7 +2,7 @@
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { displayName } from "../domain/format.ts";
-import type { CompanyInput, ContactInput, SettingChange } from "../domain/forms.ts";
+import type { CompanyInput, ContactInput, MemoInput, SettingChange } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Addressee,
@@ -753,6 +753,58 @@ async function getCallerPrefill(
   };
 }
 
+/** 有効な取次先か（?N = 取次先の ID） */
+const activeTarget = (param: string) =>
+  `EXISTS (SELECT 1 FROM transfer_targets WHERE id = ${param} AND deleted_at IS NULL)`;
+
+/** 紐付け先が無いか、有効か（担当者は所属会社も有効か）。?N = 担当者・会社の ID */
+const activeLinks = (contactParam: string, companyParam: string) => `
+  (${contactParam} IS NULL OR EXISTS (
+     SELECT 1 FROM contacts ct JOIN companies co ON co.id = ct.company_id
+     WHERE ct.id = ${contactParam} AND ct.deleted_at IS NULL AND co.deleted_at IS NULL))
+  AND (${companyParam} IS NULL OR EXISTS (
+     SELECT 1 FROM companies WHERE id = ${companyParam} AND deleted_at IS NULL))`;
+
+/**
+ * 取次メモの登録（仕様書 5.6.1、DB設計 4.5・4.7）。未対処で作り、作成者（受電者）・更新者は JWT のメールアドレス。
+ * 宛先・紐付け先が有効なときだけ行を増やす（DB設計 7）。同じ request_token の2回目は増やさず、1回目のメモを返す
+ */
+async function createMemo(db: D1Database, input: MemoInput, requestToken: string, user: string): Promise<WriteResult> {
+  const now = nowIso();
+  // 紐付けは担当者か会社のどちらか1つ（担当者を紐付けたら会社は持たない）
+  const linkedCompanyId = input.linked_contact_id === null ? input.linked_company_id : null;
+  const insert = db
+    .prepare(
+      `INSERT INTO call_memos
+         (caller_company_name, caller_name, caller_phone, received_at, purpose, message, memo,
+          addressee_id, linked_contact_id, linked_company_id, request_token,
+          created_by, created_at, updated_by, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?12, ?13
+       WHERE ${activeTarget("?8")} AND ${activeLinks("?9", "?10")}
+       ON CONFLICT (request_token) DO NOTHING`,
+    )
+    .bind(
+      input.caller_company_name,
+      input.caller_name,
+      input.caller_phone,
+      input.received_at,
+      input.purpose,
+      input.message,
+      input.memo,
+      input.addressee_id,
+      input.linked_contact_id,
+      linkedCompanyId,
+      requestToken,
+      user,
+      now,
+    );
+  const select = db.prepare("SELECT id FROM call_memos WHERE request_token = ?1").bind(requestToken);
+  const [, selected] = await db.batch([insert, select]);
+  const row = selected?.results[0] as { id: number } | undefined;
+  // 行が無いのは、宛先・紐付け先が無い・削除済みで登録しなかったとき
+  return row ? { ok: true, id: row.id } : { ok: false, reason: "notfound" };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -810,7 +862,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     getMemo: (id) => getMemo(db, id),
     findCallerCandidates: (input) => findCallerCandidates(db, input),
     getCallerPrefill: (kind, id) => getCallerPrefill(db, kind, id),
-    createMemo: notImplemented("createMemo"),
+    createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
     updateMemo: notImplemented("updateMemo"),
     setMemoHandled: notImplemented("setMemoHandled"),
     deleteMemo: notImplemented("deleteMemo"),
