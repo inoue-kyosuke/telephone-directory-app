@@ -32,11 +32,15 @@
       "Bash(git commit *)",
       "Bash(git push -u origin feature/*)",
       "Bash(git push origin feature/*)",
+      "Bash(git push -u origin epic/*)",
+      "Bash(git push origin epic/*)",
       "Bash(gh issue list *)",
+      "Bash(gh issue create *)",
       "Bash(gh issue view *)",
       "Bash(gh issue comment *)",
       "Bash(gh issue edit *)",
       "Bash(gh pr create *)",
+      "Bash(gh pr merge *)",
       "Bash(gh pr view *)",
       "Bash(gh pr list *)",
       "Bash(gh pr diff *)",
@@ -58,7 +62,6 @@
       "Bash(git push * --force *)",
       "Bash(git push * main *)",
       "Bash(git push origin main)",
-      "Bash(gh pr merge *)",
       "Bash(gh repo delete *)",
       "Read(./.env)",
       "Read(./.dev.vars)"
@@ -72,6 +75,18 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-on-stop.mjs\"",
             "timeout": 300
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-gh.mjs\"",
+            "timeout": 60
           }
         ]
       }

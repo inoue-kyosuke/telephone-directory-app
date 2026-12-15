@@ -60,7 +60,10 @@
 
 ### 開発ループ
 
-`ready-for-agent` の Issue を1件ずつ実装して PR を作る手順は `docs/agents/loop.md`。終了時には Stop hook が `npm run check` を自動で実行し、失敗したら終了を止める。
+`ready-for-agent` の Issue を1件ずつ実装して PR を作る手順は `docs/agents/loop.md`。議事録から仕様書を直して Issue を作る手順は `docs/agents/issue-writing.md`。
+
+- 終了時には Stop hook が `npm run check` を自動で実行し、失敗したら終了を止める
+- `.claude/hooks/guard-gh.mjs` が、`ready-for-agent` を付ける操作と、親ブランチ（`epic/*`）以外あて・CI 未完了の PR のマージを止める。`ready-for-agent` を付けるのと `main` あての PR をマージするのは人
 
 ### Issue tracker
 
