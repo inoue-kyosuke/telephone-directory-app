@@ -1050,6 +1050,6 @@ export function createD1DataSource(db: D1Database): DataSource {
     createMemo: (input, requestToken, user) => createMemo(db, input, requestToken, user),
     updateMemo: (id, version, input, user) => updateMemo(db, id, version, input, user),
     setMemoHandled: (id, version, handled, user) => setMemoHandled(db, id, version, handled, user),
-    deleteMemo: notImplemented("deleteMemo"),
+    deleteMemo: (id, version, user) => softDelete(db, "call_memos", id, version, user),
   };
 }
