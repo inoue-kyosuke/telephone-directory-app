@@ -478,6 +478,34 @@ function updateCompany(
   return updateWithVersion(db, id, update, activeCheck);
 }
 
+/** 論理削除の SET 句（DB設計 3.2）。?N = 削除日時、?M = 削除した人。更新日時は削除日時と同じにし、版を上げる */
+const softDeleteSet = (now: string, user: string) =>
+  `deleted_at = ${now}, updated_at = ${now}, updated_by = ${user}, version = version + 1`;
+
+/**
+ * 会社の削除（仕様書 5.3、DB設計 6.3）。会社を版を確かめて論理削除し、会社を削除できたときだけ（changes() = 1）
+ * 所属する有効な担当者を同じ削除日時で連動削除する。1回の batch（1トランザクション）で行い、取次設定の行は消さない
+ */
+async function deleteCompany(db: D1Database, id: number, version: number, user: string): Promise<WriteResult> {
+  const now = nowIso();
+  const [deleted, , active] = await db.batch([
+    db
+      .prepare(
+        `UPDATE companies SET ${softDeleteSet("?3", "?4")} WHERE id = ?1 AND version = ?2 AND deleted_at IS NULL`,
+      )
+      .bind(id, version, now, user),
+    db
+      .prepare(
+        `UPDATE contacts SET ${softDeleteSet("?2", "?3")}
+         WHERE company_id = ?1 AND deleted_at IS NULL AND changes() = 1`,
+      )
+      .bind(id, now, user),
+    db.prepare("SELECT 1 AS ok FROM companies WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+  ]);
+  if ((deleted?.meta.changes ?? 0) > 0) return { ok: true, id };
+  return { ok: false, reason: (active?.results.length ?? 0) > 0 ? "conflict" : "notfound" };
+}
+
 /**
  * 会社設定を変えたとき「優先」の対象が変わる担当者の人数（仕様書 5.4.2）。
  * 会社の有効な担当者のうち、その取次先の担当者設定が未設定（行が無い）の人数
@@ -988,7 +1016,7 @@ export function createD1DataSource(db: D1Database): DataSource {
     findCompanyDuplicates: (input, excludeId) => findCompanyDuplicates(db, input, excludeId),
     createCompany: (input, requestToken, linkMemoId, user) => createCompany(db, input, requestToken, linkMemoId, user),
     updateCompany: (id, version, input, user) => updateCompany(db, id, version, input, user),
-    deleteCompany: notImplemented("deleteCompany"),
+    deleteCompany: (id, version, user) => deleteCompany(db, id, version, user),
     getContactDetail: (id) => getContactDetail(db, id),
     findContactDuplicates: (input, excludeId) => findContactDuplicates(db, input, excludeId),
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
