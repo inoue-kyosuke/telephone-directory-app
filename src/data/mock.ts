@@ -116,7 +116,13 @@ export function createMockDataSource(scenario: MockScenario | null, tables: Tabl
   const settingUpdates = (rows: (SettingUpdate & { status: string })[]): SettingUpdate[] =>
     rows
       .filter((r) => activeTargetIds.has(r.target_id))
-      .map(({ target_id, updated_by, updated_at }) => ({ target_id, updated_by, updated_at }));
+      .map(({ target_id, created_by, created_at, updated_by, updated_at }) => ({
+        target_id,
+        created_by,
+        created_at,
+        updated_by,
+        updated_at,
+      }));
 
   function addresseeOf(memo: CallMemo): Addressee {
     const t = tables.transfer_targets.find((x) => x.id === memo.addressee_id);

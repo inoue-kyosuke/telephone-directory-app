@@ -4,11 +4,10 @@
 // 表示の段階には状態を変えるコントロールを置かない（AC-RULE-04）。
 
 import type { Child } from "hono/jsx";
-import { formatJst } from "../../domain/format.ts";
 import { effectiveStatus, SETTING_LABELS } from "../../domain/transfer.ts";
 import type { SettingState, SettingUpdate, TransferRow } from "../../domain/types.ts";
 import { SettingMark } from "./TransferKeys.tsx";
-import { Alert } from "./ui.tsx";
+import { Alert, AuditInfo } from "./ui.tsx";
 
 export type SettingOwner = { kind: "company" | "contact"; id: number; name: string };
 
@@ -89,7 +88,7 @@ export function TransferSettingsView({
               {owner.kind === "contact" && <th>判断</th>}
               {owner.kind === "contact" && <th>担当者の設定</th>}
               <th>{owner.kind === "contact" ? "会社の設定（参照）" : "会社の設定"}</th>
-              <th>最終更新</th>
+              <th>作成・更新</th>
             </tr>
           </thead>
           <tbody>
@@ -115,7 +114,8 @@ export function TransferSettingsView({
                     {owner.kind === "contact" && row.preferred_side === "company" && <PreferredTag />}
                   </td>
                   <td class="text-sm text-secondary">
-                    {update ? `${formatJst(update.updated_at)} ${update.updated_by}` : "－"}
+                    {/* 「未設定」は記録が無いので出さない（AC-AUD-01） */}
+                    {update ? <AuditInfo row={update} compact /> : "－"}
                   </td>
                 </tr>
               );

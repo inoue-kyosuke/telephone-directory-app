@@ -2,7 +2,7 @@
 // まだ実装していないメソッドは「未実装」のエラーを投げる（親 Issue ごとに実装していく）
 
 import { displayName } from "../domain/format.ts";
-import type { CompanyInput, ContactInput } from "../domain/forms.ts";
+import type { CompanyInput, ContactInput, SettingChange } from "../domain/forms.ts";
 import { normalizeText, SEARCH_PAGE_SIZE, type SearchTerm } from "../domain/search.ts";
 import type {
   Company,
@@ -152,9 +152,9 @@ export async function readTransferRows(db: D1Database, owners: TransferOwner[]):
   return grouped;
 }
 
-/** 取次設定の行の最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
+/** 取次設定の行の作成・最終更新（有効な取次先の行だけ。行があるのは つなぐ・つながない のときだけ） */
 const settingUpdatesSql = (table: "company_transfer_settings" | "contact_transfer_settings", column: string) => `
-  SELECT s.target_id, s.updated_by, s.updated_at
+  SELECT s.target_id, s.created_by, s.created_at, s.updated_by, s.updated_at
   FROM ${table} s
   JOIN transfer_targets t ON t.id = s.target_id AND t.deleted_at IS NULL
   WHERE s.${column} = ?1
@@ -468,6 +468,106 @@ function updateCompany(
   return updateWithVersion(db, id, update, activeCheck);
 }
 
+/**
+ * 会社設定を変えたとき「優先」の対象が変わる担当者の人数（仕様書 5.4.2）。
+ * 会社の有効な担当者のうち、その取次先の担当者設定が未設定（行が無い）の人数
+ */
+async function countPreferenceImpact(db: D1Database, companyId: number, targetId: number): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM contacts ct
+       WHERE ct.company_id = ?1 AND ct.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM contact_transfer_settings s WHERE s.contact_id = ct.id AND s.target_id = ?2)`,
+    )
+    .bind(companyId, targetId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** 取次設定の対象ごとのテーブル・カラムと、対象が有効か（担当者は所属会社も有効か）の条件。?1 = 対象の ID */
+const SETTING_OWNERS = {
+  company: {
+    table: "company_transfer_settings",
+    column: "company_id",
+    active: "EXISTS (SELECT 1 FROM companies WHERE id = ?1 AND deleted_at IS NULL)",
+  },
+  contact: {
+    table: "contact_transfer_settings",
+    column: "contact_id",
+    active: `EXISTS (SELECT 1 FROM contacts ct JOIN companies co ON co.id = ct.company_id
+                     WHERE ct.id = ?1 AND ct.deleted_at IS NULL AND co.deleted_at IS NULL)`,
+  },
+} as const;
+
+/**
+ * 直前の文の変更件数が1でなければエラーにして、batch 全体を取り消す文（D1 の batch は1つでも失敗すると全体を戻す）。
+ * changes() は実行時にしか決まらないので、json() に不正な値を渡したときだけ「malformed JSON」のエラーになる
+ */
+const ABORT_UNLESS_CHANGED = "SELECT json(CASE WHEN changes() = 1 THEN '0' ELSE 'abort' END)";
+const isAbort = (e: unknown) => e instanceof Error && /malformed JSON/i.test(e.message);
+
+/**
+ * 取次設定の変更（DB設計 4.4）。取次先ごとに、変更前 → 変更後に合わせて行を作る・書き換える・物理削除する。
+ * どの文も、変更前の値・対象と取次先が有効であることを条件にし、1件でも変わらなければ全体を取り消す。
+ * そのとき、対象か取次先が有効でなければ「対象なし」、有効なら変更前の値が違うので「競合」
+ */
+async function changeTransferSettings(
+  db: D1Database,
+  owner: { kind: "company" | "contact"; id: number },
+  changes: SettingChange[],
+  user: string,
+): Promise<WriteResult> {
+  const { table, column, active } = SETTING_OWNERS[owner.kind];
+  // ?1 = 対象の ID、?2 = 取次先の ID
+  const guard = `${active} AND EXISTS (SELECT 1 FROM transfer_targets WHERE id = ?2 AND deleted_at IS NULL)`;
+  const now = nowIso();
+  const writes = changes
+    .filter((c) => c.before !== c.after)
+    .map(({ target_id, before, after }) => {
+      if (before === "unset") {
+        // 未設定 → つなぐ / つながない。もう行があれば（他の人が先に設定した）挿入されない
+        return db
+          .prepare(
+            `INSERT INTO ${table} (${column}, target_id, status, created_by, created_at, updated_by, updated_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?4, ?5 WHERE ${guard}
+             ON CONFLICT DO NOTHING`,
+          )
+          .bind(owner.id, target_id, after, user, now);
+      }
+      if (after === "unset") {
+        // つなぐ / つながない → 未設定は行を物理削除する
+        return db
+          .prepare(`DELETE FROM ${table} WHERE ${column} = ?1 AND target_id = ?2 AND status = ?3 AND ${guard}`)
+          .bind(owner.id, target_id, before);
+      }
+      return db
+        .prepare(
+          `UPDATE ${table} SET status = ?4, updated_by = ?5, updated_at = ?6
+           WHERE ${column} = ?1 AND target_id = ?2 AND status = ?3 AND ${guard}`,
+        )
+        .bind(owner.id, target_id, before, after, user, now);
+    });
+  if (writes.length === 0) return { ok: true, id: owner.id };
+
+  try {
+    await db.batch(writes.flatMap((w) => [w, db.prepare(ABORT_UNLESS_CHANGED)]));
+    return { ok: true, id: owner.id };
+  } catch (e) {
+    if (!isAbort(e)) throw e;
+  }
+  const targetIds = JSON.stringify(changes.map((c) => c.target_id));
+  const valid = await db
+    .prepare(
+      `SELECT ${active}
+         AND (SELECT COUNT(*) FROM transfer_targets
+              WHERE id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL)
+           = (SELECT COUNT(DISTINCT value) FROM json_each(?2)) AS ok`,
+    )
+    .bind(owner.id, targetIds)
+    .first<{ ok: number }>();
+  return { ok: false, reason: valid?.ok === 1 ? "conflict" : "notfound" };
+}
+
 export class NotImplementedError extends Error {
   constructor(method: string) {
     super(`D1 版のデータ源の ${method} は未実装です`);
@@ -515,8 +615,8 @@ export function createD1DataSource(db: D1Database): DataSource {
     createContact: (input, requestToken, linkMemoId, user) => createContact(db, input, requestToken, linkMemoId, user),
     updateContact: (id, version, input, user) => updateContact(db, id, version, input, user),
     deleteContact: notImplemented("deleteContact"),
-    countPreferenceImpact: notImplemented("countPreferenceImpact"),
-    changeTransferSettings: notImplemented("changeTransferSettings"),
+    countPreferenceImpact: (companyId, targetId) => countPreferenceImpact(db, companyId, targetId),
+    changeTransferSettings: (owner, changes, user) => changeTransferSettings(db, owner, changes, user),
     listTargets: notImplemented("listTargets"),
     getTarget: notImplemented("getTarget"),
     deleteTarget: notImplemented("deleteTarget"),
